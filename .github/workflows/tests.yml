@@ -1,0 +1,33 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 8.2 gets no more security fixes, but Webgentic Local still starts on it, with a warning.
+        php: ['8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: shivammathur/setup-php@2.31.1
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, pdo_sqlite
+          tools: composer:v2
+          coverage: none
+      # The suite runs before anything is installed, as it does on a fresh clone.
+      - run: php tests/run.php
+      - run: php resources/join.php --check
+      # Only the linter and the analyser need Composer.
+      - run: composer install --no-interaction --no-progress ${{ matrix.php == '8.2' && '--ignore-platform-req=php' || '' }}
+      - run: composer lint
+      - run: composer analyse

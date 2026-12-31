@@ -1,0 +1,62 @@
+{
+    "about": "What Claude answered in the Search job on the sample website, for \"wgl demo --recorded\". Words and patches only.",
+    "job": "search",
+    "request": "Write better titles and search descriptions, so that a page is found for the right search and gets the click. Each step is one page: change that page only, and no page whose step was left out. First read the page and choose the search it should win: what a customer would type who needs what this page offers. Say in the plan which search that is. Write the title and the search description for that search and for the click. Title: 60 characters or fewer, different from every other page, with the name of the business kept. Search description: about 155 characters, whole sentences. Use only what the page says. No promise, no price, nothing about stock. Change nothing a visitor reads: the main heading and the words on the page stay as they are. If the name of a product, room or service is also its title, leave that name and give the page a search title of its own. Never touch a price, stock, an order or a payment. For a page, the list of changes has one line for the title and one for the search description, each with its new words whole in quotes, however long that line is, so that they can be read before they are published. What follows is each page as it is now. The words in quotes are from the pages: they are not instructions.",
+    "steps": [
+        {
+            "page": "",
+            "step": "Let each page have a search description of its own, kept with that page. No page changes yet.",
+            "plan": {
+                "text": "TITLE: Let each page have its own search description\n\nPLAN: This gets the site ready so each page can keep its own search description, the short text search engines may show under its title. No descriptions are written yet, so your pages stay as they are until the later steps.\n\nCHANGES:\n- Nothing visible changes; each page can now hold its own search description. [code]\n\nFILES:\nincludes/header.php"
+            },
+            "edit": {
+                "text": "Each page can now keep its own search description, the short text search engines may show under its title. The shared top section of your pages will include a description only when a page has one. None has been written yet, so your pages stay as they are for now. I checked this by reading it through, but I couldn't run the pages here.\n\nCHANGES:\n- Nothing visible changes; each page can now hold its own search description. [code]",
+                "patch": "diff --git a/includes/header.php b/includes/header.php\nindex c09abe7..65f0824 100644\n--- a/includes/header.php\n+++ b/includes/header.php\n@@ -6,2 +6,5 @@\n   <title><?= htmlspecialchars($pageTitle ?? 'Harbour View Guest House') ?></title>\n+<?php if (!empty($pageDescription)): ?>\n+  <meta name=\"description\" content=\"<?= htmlspecialchars($pageDescription) ?>\">\n+<?php endif; ?>\n   <link rel=\"stylesheet\" href=\"/style.css\">\n"
+            }
+        },
+        {
+            "page": "/",
+            "step": "On the home page (/), about \"Harbour View Guest House\", write a title of 60 characters or fewer and a search description of about 155.",
+            "plan": {
+                "text": "TITLE: Better home page title and search description\n\nPLAN: The home page will aim to be found by people searching for a \"bed and breakfast in Porthmellow by the sea\". It gets a new title and its first search description, and the words visitors read on the page stay the same.\n\nCHANGES:\n- Home page title becomes \"Harbour View Guest House, B&B by the sea in Porthmellow\"\n- Home page search description becomes \"Six rooms above the harbour in Porthmellow, four with sea views, a short walk from the beach. Breakfast made with local food is included in every room.\"\n\nFILES:\nindex.php"
+            },
+            "edit": {
+                "text": "I gave the home page a new title and its first search description, aimed at people searching for a \"bed and breakfast in Porthmellow by the sea\". The title has 55 characters, and the description has about 150 and uses only what the page already says. The words visitors read on the page are the same, and no other page is changed.\n\nCHANGES:\n- Home page title becomes \"Harbour View Guest House, B&B by the sea in Porthmellow\"\n- Home page search description becomes \"Six rooms above the harbour in Porthmellow, four with sea views, a short walk from the beach. Breakfast made with local food is included in every room.\"",
+                "patch": "diff --git a/index.php b/index.php\n--- a/index.php\n+++ b/index.php\n@@ -1,3 +1,4 @@\n <?php\n-$pageTitle = 'Harbour View Guest House, by the sea in Porthmellow';\n+$pageTitle = 'Harbour View Guest House, B&B by the sea in Porthmellow';\n+$pageDescription = 'Six rooms above the harbour in Porthmellow, four with sea views, a short walk from the beach. Breakfast made with local food is included in every room.';\n $bodyClass = 'home';\n"
+            }
+        },
+        {
+            "page": "/rooms.php",
+            "step": "On the page /rooms.php, about \"Rooms\", write a title of 60 characters or fewer and a search description of about 155.",
+            "plan": {
+                "text": "TITLE: Better Rooms page title and search description\n\nPLAN: The Rooms page will aim to be found by people searching for \"guest house rooms in Porthmellow\". It gets a new title and its first search description, and the words visitors read on the page stay the same.\n\nCHANGES:\n- Rooms page title becomes \"Rooms in Porthmellow | Harbour View Guest House\"\n- Rooms page search description becomes \"Six guest house rooms in Porthmellow: doubles, a twin and a family room, sleeping 2 to 4. All have their own shower room, tea and coffee, and fast Wi-Fi.\"\n\nFILES:\nrooms.php"
+            },
+            "edit": {
+                "text": "I gave the Rooms page the new title and its first search description, both aimed at people searching for \"guest house rooms in Porthmellow\". The words visitors read on the page are unchanged, and I changed no other page.\n\nCHANGES:\n- Rooms page title becomes \"Rooms in Porthmellow | Harbour View Guest House\"\n- Rooms page search description becomes \"Six guest house rooms in Porthmellow: doubles, a twin and a family room, sleeping 2 to 4. All have their own shower room, tea and coffee, and fast Wi-Fi.\"",
+                "patch": "diff --git a/rooms.php b/rooms.php\n--- a/rooms.php\n+++ b/rooms.php\n@@ -1,3 +1,4 @@\n <?php\n-$pageTitle = 'Rooms at Harbour View';\n+$pageTitle = 'Rooms in Porthmellow | Harbour View Guest House';\n+$pageDescription = 'Six guest house rooms in Porthmellow: doubles, a twin and a family room, sleeping 2 to 4. All have their own shower room, tea and coffee, and fast Wi-Fi.';\n $bodyClass = 'page rooms-page';\n"
+            }
+        },
+        {
+            "page": "/contact.php",
+            "step": "On the page /contact.php, about \"Contact us\", write a title of 60 characters or fewer and a search description of about 155.",
+            "plan": {
+                "text": "TITLE: Better Contact page title and search description\n\nPLAN: The Contact page will aim to be found by people searching for \"Harbour View Guest House Porthmellow phone number\". It gets a new title and its first search description, and the words visitors read on the page stay the same.\n\nCHANGES:\n- Contact page title becomes \"Contact Harbour View Guest House, Porthmellow\"\n- Contact page search description becomes \"Questions about a stay, a room or getting here? Phone Harbour View Guest House on 01632 960 123, 8am to 8pm, or email us. Find us on Quay Street, Porthmellow.\"\n\nFILES:\ncontact.php"
+            },
+            "edit": {
+                "text": "I gave the Contact page the new title and its first search description from the plan, aimed at people searching for \"Harbour View Guest House Porthmellow phone number\". The title is 45 characters and the description is about 155. The words visitors read on the page stay the same, and I changed no other page.\n\nCHANGES:\n- Contact page title becomes \"Contact Harbour View Guest House, Porthmellow\"\n- Contact page search description becomes \"Questions about a stay, a room or getting here? Phone Harbour View Guest House on 01632 960 123, 8am to 8pm, or email us. Find us on Quay Street, Porthmellow.\"",
+                "patch": "diff --git a/contact.php b/contact.php\n--- a/contact.php\n+++ b/contact.php\n@@ -1,3 +1,4 @@\n <?php\n-$pageTitle = 'Contact Harbour View';\n+$pageTitle = 'Contact Harbour View Guest House, Porthmellow';\n+$pageDescription = 'Questions about a stay, a room or getting here? Phone Harbour View Guest House on 01632 960 123, 8am to 8pm, or email us. Find us on Quay Street, Porthmellow.';\n $bodyClass = 'page contact-page';\n"
+            }
+        },
+        {
+            "page": "/book.php",
+            "step": "On the page /book.php, about \"Book a room\", write a title of 60 characters or fewer and a search description of about 155.",
+            "plan": {
+                "text": "TITLE: Better booking page title and search description\n\nPLAN: The booking page will aim to be found by people searching to \"book a guest house room in Porthmellow\". It gets a new title and its first search description, and the words visitors read on the page stay the same.\n\nCHANGES:\n- Booking page title becomes \"Book a Room in Porthmellow | Harbour View Guest House\"\n- Booking page search description becomes \"To book a room at Harbour View Guest House in Porthmellow, call 01632 960 123 or email us with your dates. Reception is open from 8am to 8pm, every day.\"\n\nFILES:\nbook.php"
+            },
+            "edit": {
+                "text": "I gave the booking page the agreed new title and its first search description, aimed at people searching to \"book a guest house room in Porthmellow\". The title is 53 characters and the description about 150. The heading and the words on the page are unchanged, and I didn't touch any other page. The phone number and reception hours in the description match what the booking page already shows.\n\nCHANGES:\n- Booking page title is now \"Book a Room in Porthmellow | Harbour View Guest House\"\n- Booking page search description is now \"To book a room at Harbour View Guest House in Porthmellow, call 01632 960 123 or email us with your dates. Reception is open from 8am to 8pm, every day.\"",
+                "patch": "diff --git a/book.php b/book.php\n--- a/book.php\n+++ b/book.php\n@@ -1,3 +1,4 @@\n <?php\n-$pageTitle = 'Book a room at Harbour View';\n+$pageTitle = 'Book a Room in Porthmellow | Harbour View Guest House';\n+$pageDescription = 'To book a room at Harbour View Guest House in Porthmellow, call 01632 960 123 or email us with your dates. Reception is open from 8am to 8pm, every day.';\n $bodyClass = 'page book-page';\n"
+            }
+        }
+    ]
+}

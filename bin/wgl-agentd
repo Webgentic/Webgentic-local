@@ -1,0 +1,96 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The turn daemon. Runs as the `wgl-agent` user, holds the Claude credential and the
+ * database, and is the only service that runs `claude`. A turn is one run of `claude`,
+ * either planning a change or editing a working copy.
+ *
+ * systemd starts it, from the unit `bin/wgl install` writes, not the web server. Each turn
+ * runs in a separate worker (`bin/wgl-turn`) that the daemon starts, so reloading or
+ * restarting PHP-FPM does not stop a running turn.
+ *
+ * Usage: bin/wgl-agentd [--config /etc/webgentic-local/config.php]
+ */
+
+use Webgentic\Local\Agent\ClaudeCheck;
+use Webgentic\Local\App;
+use Webgentic\Local\Bridge\Endpoint;
+use Webgentic\Local\Bridge\Server;
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+// This program starts `claude`, and `claude` never runs as root.
+if (Webgentic\Local\Cli\RootFacts::isRoot()) {
+    fwrite(STDERR, "wgl-agentd: do not start this as root. The installed service runs it as its own user: systemctl start wgl-agentd\n");
+    exit(1);
+}
+
+$configPath = getenv('WGL_CONFIG') ?: '/etc/webgentic-local/config.php';
+
+for ($i = 1; $i < $argc; $i++) {
+    if ($argv[$i] === '--config' && isset($argv[$i + 1])) {
+        $configPath = $argv[$i + 1];
+        $i++;
+    }
+}
+
+try {
+    $app = App::fromConfigFile($configPath);
+    $config = $app->config();
+
+    $binary = (string) $config->get('agent.claude_binary', 'claude');
+    $claudeHome = $config->requireString('agent.claude_home');
+
+    if (!is_dir($claudeHome)) {
+        @mkdir($claudeHome, 0700, true);
+    }
+
+    @chmod($claudeHome, 0700);
+
+    $endpoint = Endpoint::fromConfig($config);
+    $logger = $app->logger();
+
+    // If another user can read this directory it can read the Claude token. Check at every
+    // start, not only in `bin/wgl doctor`.
+    $perms = @fileperms($claudeHome);
+
+    if (is_int($perms) && ($perms & 0o077) !== 0) {
+        $logger->security('The Claude credential directory is readable by other users', [
+            'path' => $claudeHome,
+            'mode' => substr(sprintf('%o', $perms), -4),
+        ]);
+    }
+
+    // Is Claude Code installed, new enough and signed in? The service starts either way, so
+    // the owner can sign in from the browser. Every turn is refused until this passes.
+    $dataDir = rtrim($config->requireString('data_dir'), '/\\');
+    $tokenFile = (string) $config->get('agent.token_file', '');
+    $tokenFile = $tokenFile !== '' ? $tokenFile : $dataDir . '/claude-token/token.json';
+    $check = ClaudeCheck::run($binary, getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin', $claudeHome, $tokenFile);
+
+    if (!$check['ok']) {
+        $logger->warn('Turns are refused until this is fixed', ['reason' => $check['message']]);
+    }
+
+    $server = new Server($endpoint, $app->handler(), $logger);
+
+    $logger->info('Agent service starting', [
+        'php' => PHP_VERSION,
+        'cms' => $app->adapter()->id(),
+        'app_root' => $app->appRoot(),
+        'claude' => $check['binary'] ?? $binary,
+        'claude_version' => $check['version'],
+        'signed_in' => $check['signed_in'],
+    ]);
+
+    $server->listen();
+
+    exit(0);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'wgl-agentd: ' . $e->getMessage() . PHP_EOL);
+
+    exit(1);
+}

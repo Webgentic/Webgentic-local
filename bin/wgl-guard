@@ -1,0 +1,331 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The PreToolUse hook. The Claude CLI runs it before every tool call in a turn. A turn is one
+ * run of the CLI, planning or editing.
+ *
+ * It reads the tool call (one JSON object on stdin), works out every path the call would
+ * touch, and checks each one against the rules file the daemon wrote for this turn
+ * (Agent\Sandbox::rules()). Exit 0 allows the call. Exit 2 refuses it, and the text on stderr
+ * is shown to the model as the reason.
+ *
+ * Reads are allowed inside the site's application root and the change's staging copy. They
+ * are refused inside a blocked root (the install's data, its credentials, this program) and
+ * for secret files such as wp-config.php. Writes are allowed only inside the staging copy, and
+ * only for a path the site adapter allows. In the edit phase, the first read or write of an
+ * allowed live file that is not in the staging copy yet copies it in.
+ *
+ * The folder of files attached to this conversation (rules: attach_dir) can be read and never
+ * written. No other conversation's folder is reachable: it is outside everything above.
+ *
+ * Anything it does not understand is refused, including tools it does not know. Any error
+ * exits 2.
+ *
+ * Usage (written into the turn's settings by Agent\Sandbox): wgl-guard --rules <rules.json>
+ */
+
+use Webgentic\Local\Change\DenyList;
+use Webgentic\Local\Change\Stage;
+use Webgentic\Local\Support\Json;
+
+function refuse(string $reason): never
+{
+    fwrite(STDERR, $reason . "\n");
+
+    exit(2);
+}
+
+try {
+    require dirname(__DIR__) . '/src/autoload.php';
+
+    $rulesPath = '';
+
+    for ($i = 1; $i < $argc; $i++) {
+        if ($argv[$i] === '--rules' && isset($argv[$i + 1])) {
+            $rulesPath = $argv[$i + 1];
+            $i++;
+        }
+    }
+
+    if ($rulesPath === '' || !is_file($rulesPath)) {
+        refuse('Refused: the guard has no rules file for this turn.');
+    }
+
+    $rules = Json::decodeObject((string) file_get_contents($rulesPath));
+
+    // Read one line only: the CLI does not always close stdin after the call.
+    $line = fgets(STDIN);
+
+    if ($line === false || trim($line) === '') {
+        refuse('Refused: the guard received no tool call.');
+    }
+
+    $call = Json::decodeObject($line);
+    $tool = (string) ($call['tool_name'] ?? '');
+    $input = is_array($call['tool_input'] ?? null) ? $call['tool_input'] : [];
+    $cwd = (string) ($call['cwd'] ?? '');
+
+    $phase = (string) ($rules['phase'] ?? '');
+    $appRoot = (string) ($rules['app_root'] ?? '');
+    $stageDir = isset($rules['stage_dir']) && is_string($rules['stage_dir']) ? $rules['stage_dir'] : null;
+    $attachDir = isset($rules['attach_dir']) && is_string($rules['attach_dir']) && $rules['attach_dir'] !== ''
+        ? $rules['attach_dir']
+        : null;
+    $tools = is_array($rules['tools'] ?? null) ? $rules['tools'] : [];
+    $blocked = array_values(array_map('strval', is_array($rules['blocked_roots'] ?? null) ? $rules['blocked_roots'] : []));
+    $content = array_values(array_map('strval', is_array($rules['content_paths'] ?? null) ? $rules['content_paths'] : []));
+
+    if ($appRoot === '' || !in_array($tool, $tools, true)) {
+        refuse('Refused: the ' . $tool . ' tool is not available in this phase.');
+    }
+
+    $workDir = $phase === 'edit' && $stageDir !== null ? $stageDir : $appRoot;
+
+    // The CLI may pass paths relative to the tool's working directory.
+    $absolute = static function (string $path) use ($cwd, $workDir): string {
+        $path = str_replace('\\', '/', $path);
+
+        if ($path === '') {
+            return DenyList::normalise($cwd !== '' ? $cwd : $workDir);
+        }
+
+        if (!preg_match('#^(/|[A-Za-z]:/)#', $path)) {
+            $path = rtrim(str_replace('\\', '/', $cwd !== '' ? $cwd : $workDir), '/') . '/' . $path;
+        }
+
+        return DenyList::normalise($path);
+    };
+
+    $isInside = static function (string $path, string $root): bool {
+        $root = rtrim(DenyList::normalise($root), '/');
+        $path = DenyList::normalise($path);
+        $fold = DIRECTORY_SEPARATOR === '\\';
+
+        if ($fold) {
+            $root = strtolower($root);
+            $path = strtolower($path);
+        }
+
+        return $path === $root || str_starts_with($path, $root . '/');
+    };
+
+    // Resolve symlinks in the part of the path that exists, so a link cannot lead outside.
+    $resolved = static function (string $path): string {
+        $probe = $path;
+        $tail = '';
+
+        while ($probe !== '' && !file_exists($probe)) {
+            $tail = '/' . basename($probe) . $tail;
+            $parent = dirname($probe);
+
+            if ($parent === $probe) {
+                break;
+            }
+
+            $probe = $parent;
+        }
+
+        $real = $probe !== '' ? realpath($probe) : false;
+
+        return DenyList::normalise(($real === false ? $probe : str_replace('\\', '/', $real)) . $tail);
+    };
+
+    // Resolve the roots the same way, so a root given through a symlink (or, on Windows, an
+    // 8.3 short name) still matches the paths inside it.
+    $appRoot = $resolved($appRoot);
+    $stageDir = $stageDir === null ? null : $resolved($stageDir);
+    $attachDir = $attachDir === null ? null : $resolved($attachDir);
+    $blocked = array_map($resolved, $blocked);
+    $content = array_map($resolved, $content);
+    $workDir = $phase === 'edit' && $stageDir !== null ? $stageDir : $appRoot;
+
+    $paths = [];
+    /** File patterns a search gives, one name each, braces opened. */
+    $names = [];
+
+    $opened = static function (string $pattern): array {
+        $done = [];
+        $todo = [$pattern];
+
+        while ($todo !== []) {
+            $next = (string) array_pop($todo);
+
+            if (preg_match('/\{([^{}]*)\}/', $next, $m, PREG_OFFSET_CAPTURE) !== 1) {
+                $done[] = $next;
+                continue;
+            }
+
+            foreach (explode(',', $m[1][0]) as $choice) {
+                $todo[] = substr_replace($next, $choice, $m[0][1], strlen($m[0][0]));
+            }
+
+            if (count($todo) + count($done) > 200) {
+                refuse('Refused: the file pattern has too many choices.');
+            }
+        }
+
+        return $done;
+    };
+
+    switch ($tool) {
+        case 'Read':
+        case 'Edit':
+        case 'Write':
+            $paths[] = (string) ($input['file_path'] ?? '');
+
+            if ($paths[0] === '') {
+                refuse('Refused: no file path was given.');
+            }
+
+            break;
+
+        case 'Glob':
+        case 'Grep':
+            $paths[] = (string) ($input['path'] ?? '');
+            $pattern = str_replace('\\', '/', (string) ($input['pattern'] ?? ''));
+
+            // Glob's pattern is a file name. Grep's is the words looked for; its "glob" is the
+            // file name, perhaps several, and one that starts with "!" leaves files out.
+            if ($tool === 'Glob') {
+                $names = $opened($pattern);
+            } else {
+                foreach ($opened(str_replace('\\', '/', (string) ($input['glob'] ?? ''))) as $several) {
+                    array_push($names, ...(preg_split('/[\s,]+/', $several, -1, PREG_SPLIT_NO_EMPTY) ?: []));
+                }
+
+                $names = array_values(array_filter($names, static fn (string $name): bool => !str_starts_with($name, '!')));
+            }
+
+            if (str_contains($pattern, '..')) {
+                refuse('Refused: patterns may not contain "..".');
+            }
+
+            break;
+
+        default:
+            refuse('Refused: the guard does not know the ' . $tool . ' tool.');
+    }
+
+    // The CLI reads "~" as its own home folder; the checks below would read a folder of the site.
+    foreach ([...$paths, ...$names] as $given) {
+        // The CLI may drop the space in front, of any kind. A name that cannot be read is refused.
+        if (preg_match('/^[\s\p{Z}\x{FEFF}]*~/u', $given) !== 0) {
+            refuse('Refused: a path or file pattern may not start with "~".');
+        }
+    }
+
+    foreach ($names as $name) {
+        // Braces can put ".." together out of single dots, so each opened name is read.
+        if (in_array('..', array_map('trim', explode('/', $name)), true)) {
+            refuse('Refused: patterns may not contain "..".');
+        }
+
+        // An absolute pattern names its own folder, so that is checked as a path below, and
+        // only what follows it as a name: the install's own folders may sit above a root.
+        if (preg_match('#^(/|[A-Za-z]:/)#', $name) === 1) {
+            $fixed = preg_split('#[*?\[]#', $name, 2)[0] ?? $name;
+            $paths[] = $fixed === '' ? '/' : $fixed;
+            $name = substr($name, (int) strrpos($fixed, '/') + 1);
+        }
+
+        if (($hit = DenyList::namedByPattern($name)) !== null) {
+            refuse('Refused: a search may not name "' . $hit . '", which is never read.');
+        }
+    }
+
+    // The checks below read a path without the spaces and line breaks around it; the tool would
+    // open it with them. So such a path is no path.
+    if ($paths[0] !== trim($paths[0]) || preg_match('/[\x00-\x1F\x7F]/', $paths[0]) === 1) {
+        refuse('Refused: a path may not start or end with a space, or hold a line break.');
+    }
+
+    $readRoots = array_values(array_filter([$appRoot, $stageDir]));
+    $writing = $tool === 'Edit' || $tool === 'Write';
+    $unread = array_values(array_map('strval', is_array($rules['unread_files'] ?? null) ? $rules['unread_files'] : []));
+    $readCheck = (new DenyList($readRoots, $blocked, $appRoot, array_values(array_filter([$stageDir, $attachDir]))))->alsoUnread($unread);
+
+    foreach ($paths as $raw) {
+        $path = $resolved($absolute($raw));
+
+        $inStage = $stageDir !== null && $isInside($path, $stageDir);
+        $inSite = $isInside($path, $appRoot);
+        $inAttached = $attachDir !== null && $isInside($path, $attachDir);
+
+        if ($inAttached && $writing) {
+            refuse('Refused: attached files cannot be changed.');
+        }
+
+        if (!$inStage && !$inSite && !$inAttached) {
+            refuse('Refused: ' . $raw . ' is outside the website and the working copy.');
+        }
+
+        foreach ($blocked as $root) {
+            if ($isInside($path, $root)) {
+                refuse('Refused: ' . $raw . ' belongs to Webgentic Local itself.');
+            }
+        }
+
+        $read = $readCheck->mayRead($path);
+
+        if (!$read->allowed) {
+            refuse('Refused: ' . $read->reason);
+        }
+
+        if (!$writing && !$inStage) {
+            continue;
+        }
+
+        if ($writing && ($phase !== 'edit' || !$inStage)) {
+            refuse('Refused: only files in your working copy can be changed. The live site changes when the owner approves your diff.');
+        }
+
+        // From here on the path is inside the staging copy.
+        $relative = ltrim(substr($path, strlen(rtrim(DenyList::normalise((string) $stageDir), '/'))), '/');
+
+        // The two lists the agent writes for the daemon to read: files to delete, and
+        // attached files to copy into the change. And copies of pages the CMS keeps in its
+        // database, by the names the daemon gave them (Bridge\PageTools): never sent to the CMS
+        // before they are checked and approved.
+        if ($relative === '.wgl/deletions' || $relative === '.wgl/attachments'
+            || preg_match('#^\.wgl/pages/(?:(?:new-)?(?:page|post)-[a-z0-9-]{1,80}\.(?:html|txt)|product-[1-9][0-9]{0,18}(?:\.html|-title\.txt))$#D', $relative) === 1) {
+            continue;
+        }
+
+        foreach (['.git', '.claude', '.agents', '.wgl'] as $private) {
+            if ($relative === $private || str_starts_with($relative, $private . '/')) {
+                refuse('Refused: ' . $private . ' in the working copy is not part of the website.');
+            }
+        }
+
+        if ($relative === '') {
+            continue;
+        }
+
+        $stage = new Stage((string) $stageDir, $appRoot, new DenyList($content, $blocked, $appRoot));
+        $live = rtrim($appRoot, '/') . '/' . $relative;
+        $write = (new DenyList($content, $blocked, $appRoot))->mayWrite($live);
+
+        if ($writing && !$write->allowed) {
+            refuse('Refused: ' . $write->reason);
+        }
+
+        // First touch of an allowed live file: copy it into the staging copy, so Edit starts
+        // from the current content and the diff compares like with like.
+        if (!file_exists($path) && is_file($live) && $write->allowed) {
+            $added = $stage->add($relative);
+
+            if (!$added->allowed) {
+                refuse('Refused: ' . $added->reason);
+            }
+        }
+    }
+
+    exit(0);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Refused: the guard could not check this call (' . $e->getMessage() . ").\n");
+
+    exit(2);
+}

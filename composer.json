@@ -1,0 +1,40 @@
+{
+    "name": "webgentic/webgentic-local",
+    "description": "Change your website by saying what you want: an AI editor on your own server, with your own Claude subscription.",
+    "keywords": ["ai", "claude", "claude-code", "wordpress", "woocommerce", "drupal", "magento", "website-editor", "self-hosted", "mcp"],
+    "homepage": "https://github.com/webgentic/webgentic-local",
+    "support": {
+        "issues": "https://github.com/webgentic/webgentic-local/issues",
+        "docs": "https://github.com/webgentic/webgentic-local/tree/main/docs"
+    },
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.3",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*"
+    },
+    "require-dev": {
+        "squizlabs/php_codesniffer": "^3.10",
+        "phpstan/phpstan": "^1.11"
+    },
+    "autoload": {
+        "psr-4": {
+            "Webgentic\\Local\\": "src/"
+        }
+    },
+    "scripts": {
+        "test": "php tests/run.php",
+        "lint": "phpcs",
+        "lint:fix": "phpcbf",
+        "analyse": "phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

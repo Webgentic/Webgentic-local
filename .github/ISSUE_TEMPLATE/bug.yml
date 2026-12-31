@@ -1,0 +1,28 @@
+name: Something is broken
+description: Tell us what happened and what you expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting it. Issues are public, so please leave out passwords, tokens, keys
+        and anything about your customers. **Found a security hole? Do not post it here.**
+        SECURITY.md says how to tell us privately.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What you did, what you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of "wgl doctor --bundle"
+      description: It helps most with installing, signing in and publishing. Read it before you paste it.
+      render: text
+  - type: input
+    id: site
+    attributes:
+      label: Your site
+      description: For example WordPress, Drupal, Magento or plain PHP, and the PHP version.

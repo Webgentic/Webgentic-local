@@ -1,0 +1,42 @@
+# Webgentic Local at {{path}}, on your website's own address.
+# Written by "wgl setup". "wgl uninstall" takes the folder out. No virtual host is edited.
+
+# The website's own rewrite rules stop at this folder.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteOptions IgnoreInherit
+{{redirects}}</IfModule>
+
+DirectoryIndex index.php
+# Every path that is not a file here is handled by index.php.
+FallbackResource {{path}}/index.php
+# An AI app sends its MCP key as "Authorization: Bearer".
+CGIPassAuth On
+Options -Indexes
+
+# PHP here runs in Webgentic's own pool, as its own user, never as the website's. What runs is the
+# installed copy, outside the website: that pool may open no file in it, this folder's included.
+<FilesMatch "^index\.php$">
+    SetHandler "proxy:unix:{{fpm_socket}}|fcgi://localhost"
+    ProxyFCGISetEnvIf "true" SCRIPT_FILENAME "{{entry}}"
+</FilesMatch>
+
+# No other file in this folder is served.
+<If "-f %{REQUEST_FILENAME} && %{REQUEST_FILENAME} !~ m#/index\.php$#">
+    Require all denied
+</If>
+
+<IfModule mod_headers.c>
+    # What the website sets for its own pages must not reach this one: a second copy would win or clash.
+    Header unset Content-Security-Policy
+    Header unset Content-Security-Policy-Report-Only
+    Header always unset Content-Security-Policy-Report-Only
+    Header unset X-Frame-Options
+    Header unset Permissions-Policy
+    Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(), geolocation=(), microphone=(self), usb=(), payment=()"
+    Header always set Cache-Control "no-store, max-age=0"
+</IfModule>

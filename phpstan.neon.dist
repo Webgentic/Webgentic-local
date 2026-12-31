@@ -1,0 +1,36 @@
+# Level 8 (the highest before strict-rules) because this product's failure modes are silent:
+# a null reaching a path check, a string where an array was expected in a shell command, a
+# missing import that only throws when the route is first called. Static analysis finds each
+# of these before the code runs.
+
+# Findings that were there when this file was made are listed in the baseline. New code is held
+# to the level.
+includes:
+    - phpstan-baseline.neon
+
+parameters:
+    level: 8
+    ignoreErrors:
+        # Arrays without their value types are most of what the level finds here. One rule with a
+        # reason is easier to read than several hundred listed lines.
+        - identifier: missingType.iterableValue
+    # A listed finding can be absent on another system or PHP version. That is not a failure.
+    reportUnmatchedIgnoredErrors: false
+
+    # The tests build arrays of mixed shape on purpose, so they are not analysed.
+    paths:
+        - src
+        - bin
+        - public
+
+    # The mu-plugin runs inside somebody else's WordPress, so every WordPress function is
+    # undefined from here. Analysing it needs the WordPress stubs, which would be a dev
+    # dependency for one file; it is excluded and reviewed by hand instead.
+    excludePaths:
+        - cms/wordpress-mu-plugin/*
+
+    treatPhpDocTypesAsCertain: false
+
+    # The command-line tool has no .php ending, so its functions and constants are read from here.
+    scanFiles:
+        - bin/wgl

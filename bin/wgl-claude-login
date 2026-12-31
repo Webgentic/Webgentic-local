@@ -1,0 +1,203 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Runs `claude setup-token` for the agent user on a pseudo-terminal and saves the token.
+ *
+ * The daemon starts this, detached, when the owner clicks "Sign in to Claude". See
+ * src/Agent/ClaudeLogin.php for the whole flow and the files in the state directory. The CLI
+ * prints nothing unless it has a terminal, so it runs under `script`, which provides one.
+ *
+ * Usage: wgl-claude-login --state <dir> --token-file <file> --home <claude home> --binary <claude>
+ *                         [--wait <seconds to wait for the code, default 600>]
+ */
+
+$options = ['state' => '', 'token-file' => '', 'home' => '', 'binary' => '', 'wait' => '600'];
+
+for ($i = 1; $i < $argc; $i++) {
+    $name = ltrim($argv[$i], '-');
+
+    if (array_key_exists($name, $options) && isset($argv[$i + 1])) {
+        $options[$name] = $argv[$i + 1];
+        $i++;
+    }
+}
+
+foreach ($options as $name => $value) {
+    if ($value === '') {
+        fwrite(STDERR, "wgl-claude-login: --{$name} is required\n");
+
+        exit(2);
+    }
+}
+
+$wait = max(60, min(7200, (int) $options['wait']));
+
+$state = rtrim($options['state'], '/');
+umask(0077);
+
+$finish = static function (bool $ok, string $message = '') use ($state): never {
+    file_put_contents($state . '/result.tmp', json_encode(['ok' => $ok, 'message' => $message]));
+    rename($state . '/result.tmp', $state . '/result');
+    @unlink($state . '/code');
+
+    exit($ok ? 0 : 1);
+};
+
+// Cancelled while this was starting.
+if (!is_file($state . '/started')) {
+    exit(0);
+}
+
+file_put_contents($state . '/pid', (string) getmypid());
+
+// util-linux `script` takes the command with -c. BSD and macOS `script` take it as arguments.
+// The terminal is set 4000 columns wide so the CLI does not wrap the sign-in link.
+$inner = 'stty cols 4000 2>/dev/null; exec ' . escapeshellarg($options['binary']) . ' setup-token';
+$probe = proc_open(['script', '--version'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $probePipes);
+$help = is_resource($probe) ? (string) stream_get_contents($probePipes[1]) . (string) stream_get_contents($probePipes[2]) : '';
+
+if (is_resource($probe)) {
+    proc_close($probe);
+}
+$argvScript = str_contains($help, 'util-linux')
+    ? ['script', '-q', '-f', '-c', $inner, '/dev/null']
+    : ['script', '-q', '/dev/null', 'sh', '-c', $inner];
+
+$env = [
+    'HOME' => $options['home'],
+    'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
+    'TERM' => 'xterm',
+    'LANG' => 'C.UTF-8',
+    'DO_NOT_TRACK' => '1',
+    'DISABLE_TELEMETRY' => '1',
+    'DISABLE_AUTOUPDATER' => '1',
+];
+
+$process = proc_open($argvScript, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $options['home'], $env);
+
+if (!is_resource($process)) {
+    $finish(false, 'The claude command could not be started for the sign-in.');
+}
+
+stream_set_blocking($pipes[1], false);
+stream_set_blocking($pipes[2], false);
+
+$output = '';
+$url = null;
+$codeSent = false;
+$enterAt = null;
+$sentMark = 0;
+$deadline = time() + $wait;
+$clean = static fn (string $text): string => preg_replace('/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\\\)|\x1b[()][A-Z0-9]|[\x00-\x08\x0b-\x1f\x7f]/', ' ', $text) ?? $text;
+
+$stop = static function () use ($process, $pipes): void {
+    @fclose($pipes[0]);
+    @fclose($pipes[1]);
+    @fclose($pipes[2]);
+    $status = proc_get_status($process);
+
+    if (is_array($status) && $status['running']) {
+        @proc_terminate($process, 15);
+    }
+
+    @proc_close($process);
+};
+
+while (time() < $deadline) {
+    $read = [$pipes[1], $pipes[2]];
+    $write = null;
+    $except = null;
+
+    if (@stream_select($read, $write, $except, 0, 300000) > 0) {
+        foreach ($read as $stream) {
+            $output .= (string) fread($stream, 65536);
+        }
+
+        // Keep the buffer bounded; the token and the link are both near the end.
+        if (strlen($output) > 1048576) {
+            $output = substr($output, -262144);
+        }
+    }
+
+    $text = $clean($output);
+
+    if ($url === null && preg_match('#https://[A-Za-z0-9.-]+/\S*oauth/authorize\?\S+#', $text, $m) === 1) {
+        $url = $m[0];
+        file_put_contents($state . '/url.tmp', $url);
+        rename($state . '/url.tmp', $state . '/url');
+    }
+
+    if (preg_match('/sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}/', $text, $m) === 1) {
+        $now = time();
+        $saved = json_encode([
+            'token' => $m[0],
+            'created_at' => $now,
+            // setup-token issues a token valid for one year.
+            'expires_at' => $now + 365 * 86400,
+        ]);
+        $dir = dirname($options['token-file']);
+
+        if (!is_dir($dir)) {
+            mkdir($dir, 0700, true);
+        }
+
+        file_put_contents($options['token-file'] . '.tmp', (string) $saved);
+        chmod($options['token-file'] . '.tmp', 0600);
+        rename($options['token-file'] . '.tmp', $options['token-file']);
+        $stop();
+        $finish(true);
+    }
+
+    if ($url !== null && !$codeSent && is_file($state . '/code')) {
+        $code = trim((string) file_get_contents($state . '/code'));
+        @unlink($state . '/code');
+        // The CLI reads characters that arrive together as a paste, and a carriage return inside
+        // a paste is text, not Enter, so the code would sit in its box unsent. The code goes
+        // first and Enter on its own half a second later.
+        fwrite($pipes[0], $code);
+        $codeSent = true;
+        $enterAt = microtime(true) + 0.5;
+        $sentMark = strlen($output);
+        $deadline = min($deadline, time() + 60);
+    }
+
+    if ($enterAt !== null && microtime(true) >= $enterAt) {
+        fwrite($pipes[0], "\r");
+        $enterAt = null;
+    }
+
+    // A refused code ("OAuth error: Request failed with status code 400. Press Enter to retry.")
+    // leaves the CLI waiting; say so now rather than after the deadline.
+    if ($codeSent && $enterAt === null) {
+        $sentMark = min($sentMark, strlen($output));
+
+        if (preg_match('/OAuth error|Press Enter to retry/i', $clean(substr($output, $sentMark))) === 1) {
+            $stop();
+            $finish(false, 'Claude did not accept that code. Start the sign-in again and paste the newest code.');
+        }
+    }
+
+    $status = proc_get_status($process);
+
+    if (!is_array($status) || !$status['running']) {
+        $output .= (string) stream_get_contents($pipes[1]);
+        $text = $clean($output);
+
+        if (preg_match('/sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}/', $text) === 1) {
+            continue;
+        }
+
+        $stop();
+        $finish(false, $codeSent
+            ? 'Claude did not accept that code. Start the sign-in again and paste the newest code.'
+            : 'The sign-in stopped before it finished. Start it again.');
+    }
+}
+
+$stop();
+$finish(false, $codeSent
+    ? 'Claude did not answer after the code was sent. Start the sign-in again.'
+    : 'The sign-in timed out waiting for the code. Start it again.');

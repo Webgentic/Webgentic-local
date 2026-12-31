@@ -1,0 +1,96 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Run one turn (one run of the `claude` CLI) in its own process.
+ *
+ * The daemon starts this detached; a web request never does. A turn takes minutes and an HTTP
+ * request must not, so `POST /api/turns` records the turn, hands it to this worker and returns
+ * a turn id that the caller polls. The daemon stays free to answer those polls.
+ *
+ * Everything the worker needs is in the database and the config file. The daemon passes only
+ * the turn id and, for an editing turn, the change id.
+ *
+ * Usage: wgl-turn --config <path> --turn <id> [--change <id>]
+ */
+
+use Webgentic\Local\App;
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+$configPath = getenv('WGL_CONFIG') ?: '/etc/webgentic-local/config.php';
+$turnId = 0;
+$changeId = null;
+
+for ($i = 1; $i < $argc; $i++) {
+    $value = $argv[$i + 1] ?? null;
+
+    switch ($argv[$i]) {
+        case '--config':
+            if ($value !== null) {
+                $configPath = $value;
+                $i++;
+            }
+            break;
+        case '--turn':
+            if ($value !== null) {
+                $turnId = (int) $value;
+                $i++;
+            }
+            break;
+        case '--change':
+            if ($value !== null) {
+                $changeId = (int) $value;
+                $i++;
+            }
+            break;
+    }
+}
+
+if ($turnId <= 0) {
+    fwrite(STDERR, "wgl-turn: --turn <id> is required\n");
+
+    exit(2);
+}
+
+try {
+    $app = App::fromConfigFile($configPath);
+    $logger = $app->logger();
+
+    $logger->info('Turn worker starting', ['turn' => $turnId, 'change' => $changeId, 'pid' => getmypid()]);
+
+    $result = $app->handler()->executeTurn($turnId, $changeId);
+
+    $logger->info('Turn worker finished', [
+        'turn' => $turnId,
+        'status' => $result['status'] ?? 'unknown',
+    ]);
+
+    exit(0);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'wgl-turn: ' . $e->getMessage() . PHP_EOL);
+
+    // Mark the turn as failed, or the interface keeps polling a turn that will never finish.
+    // This has its own try/catch because the failure may be the database itself, and a second
+    // throw here would hide the first message.
+    try {
+        $app = $app ?? App::fromConfigFile($configPath);
+        $app->database()->execute(
+            'UPDATE turns SET status = \'failed\', failure_reason = ?, ended_at = ?
+             WHERE id = ? AND status IN (\'queued\', \'running\')',
+            [
+                'The turn stopped unexpectedly. The server log has the detail.',
+                time(),
+                $turnId,
+            ]
+        );
+        $app->logger()->error('Turn worker failed', ['turn' => $turnId, 'error' => $e->getMessage()]);
+    } catch (Throwable) {
+        // Nothing further is possible. The message is already on stderr, which the daemon
+        // redirected to the turn's own log file.
+    }
+
+    exit(1);
+}

@@ -1,0 +1,8 @@
+[
+    { "id": 0, "title": "Add a page for the garden room", "state": "todo", "change_id": 0, "after": 0 },
+    { "id": 0, "title": "Add the garden room to the menu", "state": "skipped", "change_id": 0, "after": 1 },
+    { "id": 11, "title": "Write the opening hours on the contact page", "state": "making", "change_id": 0, "after": 0 },
+    { "id": 12, "title": "Put the opening hours in the footer", "state": "review", "change_id": 41, "after": 1 },
+    { "id": 13, "title": "Change the main heading of the home page", "state": "live", "change_id": 38, "after": 0 },
+    { "id": 14, "title": "Add a picture of the breakfast room", "state": "skipped", "change_id": 39, "after": 3 }
+]

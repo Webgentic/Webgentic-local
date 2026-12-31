@@ -1,0 +1,20 @@
+# This product runs on Linux. A CRLF-committed shebang line (#!/usr/bin/env php\r) is not a
+# valid shebang, and git's platform-dependent autocrlf setting would otherwise rewrite every
+# text file to CRLF on a Windows contributor's checkout and back to LF on their commit, which
+# is exactly how a shebang script silently stops working for whoever clones next. LF,
+# unconditionally, for everything that is not binary.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+
+# Made from resources/ by "php resources/join.php".
+public/assets/app.js linguist-generated=true
+public/assets/dock.js linguist-generated=true
+
+# The films and pictures in docs/media are not text.
+*.mp4 binary
+*.webp binary

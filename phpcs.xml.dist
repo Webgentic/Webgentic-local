@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<ruleset name="Webgentic Local">
+    <description>PSR-12, with a line length that fits a diff on a laptop.</description>
+
+    <file>src</file>
+    <file>public</file>
+    <file>tests</file>
+
+    <!-- PHP only: PSR-12 says nothing about the scripts and stylesheets under public/, and reading
+         the joined scripts takes more memory than PHP allows by default. -->
+    <arg name="extensions" value="php"/>
+    <arg name="basepath" value="."/>
+    <arg name="colors"/>
+    <arg name="parallel" value="4"/>
+    <arg value="sp"/>
+
+    <!-- PSR-12 sets no hard limit on line width, and much of this code is wider than its soft one,
+         so width is left to the author. A file's own note sits below declare(), not above it. -->
+    <rule ref="PSR12">
+        <exclude name="Generic.Files.LineLength"/>
+        <exclude name="PSR12.Files.FileHeader.IncorrectOrder"/>
+    </rule>
+
+    <!-- The CLI and the daemon are scripts: they are allowed side effects and a shebang. -->
+    <rule ref="PSR1.Files.SideEffects.FoundWithSymbols">
+        <exclude-pattern>bin/*</exclude-pattern>
+        <exclude-pattern>public/index.php</exclude-pattern>
+        <exclude-pattern>tests/run.php</exclude-pattern>
+        <exclude-pattern>src/autoload.php</exclude-pattern>
+        <exclude-pattern>tests/*</exclude-pattern>
+    </rule>
+
+    <!-- Test files return a closure, so they have no class to name. -->
+    <rule ref="PSR1.Classes.ClassDeclaration">
+        <exclude-pattern>tests/*/*Test.php</exclude-pattern>
+    </rule>
+
+    <!-- Fixtures stand in for WordPress and Magento, so they carry those systems' names. -->
+    <rule ref="PSR1.Methods.CamelCapsMethodName">
+        <exclude-pattern>tests/*</exclude-pattern>
+    </rule>
+    <rule ref="PSR1.Classes.ClassDeclaration.MultipleClasses">
+        <exclude-pattern>tests/*</exclude-pattern>
+    </rule>
+    <rule ref="PSR1.Classes.ClassDeclaration.MissingNamespace">
+        <exclude-pattern>tests/*</exclude-pattern>
+    </rule>
+    <rule ref="Squiz.Classes.ValidClassName">
+        <exclude-pattern>tests/*</exclude-pattern>
+    </rule>
+</ruleset>

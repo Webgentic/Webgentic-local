@@ -1,0 +1,459 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * The command line. Everything an administrator does that is not done in the browser.
+ *
+ * Account creation and password reset live HERE and nowhere else. There is no HTTP route in
+ * the product that creates a user or resets a password, which means there is no unauthenticated
+ * endpoint worth attacking and no mail server to assume. If you cannot reach your own server
+ * you cannot run the website either.
+ *
+ * Usage: php bin/wgl <command> [options]
+ */
+
+use Webgentic\Local\App;
+use Webgentic\Local\Cli\Console;
+use Webgentic\Local\Cli\Installer;
+use Webgentic\Local\Cli\InstallRecord;
+use Webgentic\Local\Cli\RootFacts;
+
+if (PHP_VERSION_ID < 80200) {
+    fwrite(STDERR, 'Webgentic Local needs PHP 8.3 or newer. This is PHP ' . PHP_VERSION . ".\n"
+        . "Your website can stay on its own PHP. Install a newer one beside it, and start this with that one,\n"
+        . "for example: php8.3 bin/wgl demo\n");
+    exit(1);
+}
+
+require dirname(__DIR__) . '/src/autoload.php';
+require dirname(__DIR__) . '/src/Cli/commands/install.php';
+require dirname(__DIR__) . '/src/Cli/commands/setup.php';
+require dirname(__DIR__) . '/src/Cli/commands/server.php';
+require dirname(__DIR__) . '/src/Cli/commands/browser.php';
+require dirname(__DIR__) . '/src/Cli/commands/address.php';
+require dirname(__DIR__) . '/src/Cli/commands/start.php';
+require dirname(__DIR__) . '/src/Cli/commands/requests.php';
+require dirname(__DIR__) . '/src/Cli/commands/uninstall.php';
+require dirname(__DIR__) . '/src/Cli/commands/upgrade.php';
+require dirname(__DIR__) . '/src/Cli/commands/doctor.php';
+require dirname(__DIR__) . '/src/Cli/commands/users.php';
+require dirname(__DIR__) . '/src/Cli/commands/changes.php';
+require dirname(__DIR__) . '/src/Cli/commands/history.php';
+require dirname(__DIR__) . '/src/Cli/commands/improve.php';
+require dirname(__DIR__) . '/src/Cli/commands/connect.php';
+require dirname(__DIR__) . '/src/Cli/commands/signin.php';
+
+/** Where the interface's own site file is put, and taken from again. */
+const WEB_SERVER_FOLDERS = ['/etc/apache2/sites-enabled/', '/etc/apache2/sites-available/', '/etc/httpd/conf.d/'];
+
+$repoRoot = dirname(__DIR__);
+$configPath = getenv('WGL_CONFIG') ?: '/etc/webgentic-local/config.php';
+$command = $argv[1] ?? 'help';
+$options = parseOptions(array_slice($argv, 2));
+
+if (isset($options['config'])) {
+    $configPath = (string) $options['config'];
+} elseif (isset($options['instance']) && is_string($options['instance'])) {
+    // A named install keeps its configuration in /etc/webgentic-local-<name>/.
+    $configPath = Installer::names($options['instance'])['config_dir'] . '/config.php';
+}
+
+// So a command this run advises (Vcs\RepositoryTrust) names the same install.
+if (isset($options['config']) || isset($options['instance'])) {
+    putenv('WGL_CONFIG=' . $configPath);
+}
+
+try {
+    exit(dispatch($command, $options, $configPath, $repoRoot));
+} catch (Throwable $e) {
+    fwrite(STDERR, "\n" . $e->getMessage() . "\n");
+
+    exit(1);
+}
+
+/**
+ * @param array<string, string|bool> $options
+ */
+function dispatch(string $command, array $options, string $configPath, string $repoRoot): int
+{
+    // Commands that open the database run as the agent user, so a file root creates can never
+    // lock the service out of its own data. As root, the command starts itself again as that user.
+    $usesDatabase = !in_array($command, ['start', 'demo', 'uninstall', 'install', 'setup', 'address', 'upgrade', 'doctor', 'browser:install', 'claude:login', 'claude:status', 'version', 'help', '--help', '-h'], true);
+
+    // Whom root becomes is never taken from config.php: the service's user can write it.
+    if ($usesDatabase && is_file($configPath) && RootFacts::isRoot() && getenv('WGL_AS_AGENT') !== '1') {
+        $agentUser = RootFacts::agent(dirname($configPath), InstallRecord::read(dirname($configPath)));
+        global $argv;
+        $process = proc_open(
+            array_merge(['runuser', '-u', $agentUser, '--', 'env', 'WGL_AS_AGENT=1', 'WGL_CONFIG=' . $configPath, PHP_BINARY], $argv),
+            [0 => STDIN, 1 => STDOUT, 2 => STDERR],
+            $pipes
+        );
+
+        return is_resource($process) ? proc_close($process) : 1;
+    }
+
+    // Not match(): this file has to be readable by an older PHP, so that it can say which one is needed.
+    switch ($command) {
+        case 'start':
+            return cmdStart($options, $configPath, $repoRoot);
+        case 'demo':
+            return cmdDemo($options, $repoRoot);
+        case 'uninstall':
+            return cmdUninstall($options, $configPath, $repoRoot);
+        case 'install':
+            return cmdInstall($options, $configPath, $repoRoot);
+        case 'doctor':
+            return isset($options['bundle']) ? cmdDoctorBundle($options, $configPath, $repoRoot) : cmdDoctor($configPath);
+        case 'migrate':
+            return cmdMigrate($configPath);
+        case 'doctor:kept':
+            return cmdDoctorKept($configPath);
+        case 'upgrade':
+            return cmdUpgrade($configPath, $repoRoot);
+        case 'setup':
+            return cmdSetup($options, $configPath, $repoRoot);
+        case 'browser:install':
+            return cmdBrowserInstall($configPath, $repoRoot);
+        case 'browser:check':
+            return cmdBrowserCheck($configPath);
+        case 'claude:login':
+            return cmdClaudeLogin($options, $configPath);
+        case 'claude:status':
+            return cmdClaudeStatus($configPath);
+        case 'address':
+            return cmdAddress($options, $configPath, $repoRoot);
+        case 'user:add':
+            return cmdUserAdd($options, $configPath);
+        case 'user:list':
+            return cmdUserList($configPath);
+        case 'changes':
+            return cmdChanges($options, $configPath);
+        case 'user:reset':
+            return cmdUserReset($options, $configPath);
+        case 'user:delete':
+            return cmdUserDelete($options, $configPath);
+        case 'user:owner':
+            return cmdUserOwner($options, $configPath);
+        case 'user:signout-all':
+            return cmdSignoutAll($options, $configPath);
+        case 'claim:new':
+            return cmdClaimNew($configPath, isset($options['quiet']));
+        case 'claim:state':
+            return cmdClaimState($configPath);
+        case 'repo:baseline':
+            return cmdRepoBaseline($configPath);
+        case 'repo:untrack':
+            return cmdRepoUntrack($configPath);
+        case 'check-updates':
+            return cmdCheckUpdates($configPath, $repoRoot);
+        case 'notify':
+            return cmdNotify($options, $configPath);
+        case 'report':
+            return cmdReport($options, $configPath);
+        case 'propose':
+            return cmdPropose($options, $configPath);
+        case 'seo':
+            return cmdSeo($options, $configPath);
+        case 'improve':
+            return cmdImprove($options, $configPath);
+        case 'proof':
+            return cmdProof($options, $configPath);
+        case 'pr':
+            return cmdPull($options, $configPath);
+        case 'pr:connect':
+            return cmdPullConnect($options, $configPath);
+        case 'image':
+            return cmdImage($options, $configPath);
+        case 'images:connect':
+            return cmdImagesConnect($options, $configPath);
+        case 'images:off':
+            return cmdImagesOff($configPath);
+        case 'pr:off':
+            return cmdPullOff($options, $configPath);
+        case 'status':
+            return cmdStatus($options, $configPath);
+        case 'undo':
+            return cmdUndo($options, $configPath);
+        case 'blame':
+            return cmdBlame($options, $configPath);
+        case 'mcp':
+            return cmdMcp($options, $configPath);
+        case 'mcp:key':
+            return cmdMcpKey($options, $configPath);
+        case 'version':
+            return cmdVersion();
+        case 'help':
+        case '--help':
+        case '-h':
+            return cmdHelp();
+        default:
+            return cmdUnknown($command);
+    }
+}
+
+function cmdVersion(): int
+{
+    line('webgentic-local ' . App::VERSION . ' on PHP ' . PHP_VERSION);
+
+    return 0;
+}
+
+function cmdUnknown(string $command): int
+{
+    fwrite(STDERR, 'Unknown command: ' . $command . "\n\n");
+    cmdHelp();
+
+    return 1;
+}
+
+function cmdHelp(): int
+{
+    line(<<<'HELP'
+    Webgentic Local
+
+      php bin/wgl demo [folder]        Try it on this computer: a sample website with Webgentic on it. No
+                                       root, no web server; everything is in the one folder. --port 8700.
+                                       --recorded: with no AI signed in, recorded answers play for the few requests they cover.
+      php bin/wgl start <address>      Install for one website and set everything up, after showing the
+                                       plan (run as root; Ubuntu or Debian, Apache or nginx). Prints the link
+                                       that makes your account. --dry-run shows the plan and stops.
+                                       --yes --no-browser --site-user --claude-binary --instance <name>
+      php bin/wgl uninstall            Take it all out again. The website and what you published stay.
+                                       History goes to /var/backups; --delete-data deletes it.
+                                       --dry-run --yes --instance <name>
+      php bin/wgl install              The longer way: set up this install (run as root). Prints the claim code once.
+                                       Options: --doc-root --cms --site-url --base-url --data-dir
+                                       --interface 1|2 (/webgentic on the site | an address of its own)
+                                       --site-user --http-user --claude-binary --instance <name>
+                                       --yes --force
+      php bin/wgl setup                After install: put the generated files in place (PHP-FPM pool,
+                                       Apache, the WordPress plugin, sudo rule). Shows the plan first.
+                                       --dry-run shows it and stops. --yes skips the question.
+                                       --no-browser leaves out the browser.
+      php bin/wgl claude:login         Sign in to Claude for this install, with Claude Code's own command on this
+                                       terminal. Run as root or as the agent user. --console signs in with an
+                                       Anthropic Console account, for an API key.
+      php bin/wgl claude:status        Is Claude signed in? Exits 0 when it is, 1 when not.
+      php bin/wgl browser:install      The browser for screenshots and measurements: optional, as root.
+      php bin/wgl browser:check        Look at the home page with it and say whether it works.
+      php bin/wgl address /webgentic   Move an install that has an address of its own to the website's
+                                       own address. The old one keeps answering. --back undoes it.
+                                       --dry-run --yes (run as root)
+      php bin/wgl doctor               Check every assumption. Exits 1 on a failure.
+                                       --bundle [file] writes a text file for a bug report: the checks,
+                                       versions, row counts and the log's tail, secrets removed. "-" prints it.
+      php bin/wgl migrate              Apply any new database migrations.
+      php bin/wgl upgrade              After git checkout <tag>: migrations, web.php, the WordPress
+                                       plugin, and a restart of the service. Run as root.
+
+      php bin/wgl user:add <email>     Create an account with a password. The only way to create one.
+      php bin/wgl user:add --cms <email>  Let a CMS administrator sign in through the site.
+      php bin/wgl user:list            Who can sign in.
+      php bin/wgl user:reset <email>   Change a password. There is no reset by email. Also
+                                       removes their AI app keys and stops their share links.
+      php bin/wgl user:delete <email>  Remove an account and its sessions. The last owner needs
+                                       --force.
+      php bin/wgl user:owner <email>   Make an account with a password the owner.
+      php bin/wgl user:signout-all     Sign out everybody, or one account with <email>. Also
+                                       removes AI app keys and stops share links.
+
+      php bin/wgl changes              The latest changes: number, state, when, who, files, title.
+                                       --waiting only those waiting for review, --limit N, --json, --csv.
+                                       --state waiting,published,rejected,undone,blocked.
+                                       --since / --until 2026-12-01|today|yesterday|7d, --by <email>.
+                                       --file <path or folder/>, --search <words>, --count (per state).
+                                       --help lists every option.
+      php bin/wgl changes <N>          One change in full: request, note, each file with its lines,
+                                       commit, and the link that opens it. Also --id N or #N.
+                                       --patch prints it as a patch file.
+
+      php bin/wgl claim:new            Issue a fresh claim code, invalidating the old one.
+      php bin/wgl claim:state          Is this install claimed, and how do people sign in.
+
+      php bin/wgl repo:baseline        Write the baseline commit, if the repo has none.
+      php bin/wgl repo:untrack         Remove generated output from the index. Tree untouched.
+
+      php bin/wgl notify <address>     Send notifications (published, waiting, undone, site down) to a
+                                       Slack, Teams or Discord webhook or any https address.
+                                       off stops them, --test sends one now, no argument shows it.
+      php bin/wgl report               Last month's changes as a page to print or send.
+                                       --month 2026-11, --out <file>.
+
+      php bin/wgl seo                  Can the site be found? The newest report of the site, in short.
+      php bin/wgl seo audit            Read the home page, the pages you check after a publish and a sample of
+                                       the sitemap, and write a report: report.md, findings.json and the
+                                       evidence, in a folder of its own. --main /shop,/prices names the pages
+                                       that matter most.
+      php bin/wgl seo page <address>   One page, the same way.
+      php bin/wgl seo monitor          The pages of the last report again, and what changed since. For cron.
+                                       --json for a script. It reads the site and changes nothing. Exits 0 when
+                                       the site was read, 2 when it could not be.
+
+      php bin/wgl propose <file>       A patch file becomes a change waiting for the owner's review. It is
+                                       never published from here. - reads it from standard input, so
+                                       git diff | wgl propose - works. --name <title>, --user <email>.
+      php bin/wgl pr:connect <address> Connect the project's repository (GitHub, GitHub Enterprise, Gitea or
+                                       Forgejo), so a waiting change can become a pull request. Asks for an
+                                       access token. --base --repo-folder --site-folder --require-checks.
+                                       Without an address it shows the connection. pr:off removes it.
+      php bin/wgl pr <N>               Change N as a branch and a pull request, with its checks. --status asks
+                                       again, --wait [minutes] waits for them, --json. Exits 0 when they
+                                       passed, 1 when one failed, 3 while they run. Never merges.
+
+      php bin/wgl images:connect openai
+                                       Image generation with your own key, from openai or google. Asks for the
+                                       key and checks it. --model names another model, --a-day the most images
+                                       in 24 hours (50). Without a service it shows the connection.
+                                       images:off removes it.
+
+      php bin/wgl status               What is waiting, what was published last, what needs attention.
+                                       --json for a monitor. Exits 0 when all is well, 1 when not.
+
+      php bin/wgl undo <N>             The emergency Undo, for when the site is broken and the interface
+                                       cannot be opened. Shows change N and asks before putting it back, as
+                                       the person who asked for it. --last takes the latest published change
+                                       that is not an Undo and not yet undone. --yes skips the question.
+                                       If a file was edited since, it names the files and changes nothing.
+      php bin/wgl blame <path>[:line]  Which change wrote each line of a file, for "why is this line here?".
+                                       The path is relative to the site or absolute inside it. With :line,
+                                       that line's change in full. --json for a script.
+
+      php bin/wgl mcp                  An MCP server on standard input and output, for an AI app that
+                                       starts it over SSH. The key comes from WGL_MCP_KEY or --key-file.
+                                       Over the web, apps connect to <interface address>/mcp instead.
+      php bin/wgl mcp:key add          A key for an AI app: --name <app or computer>, --can read|propose
+                                       (read by default), --user <email> (the owner by default). Shown once.
+      php bin/wgl mcp:key list         Every key: number, person, name, what it can do, last used.
+      php bin/wgl mcp:key remove <N>   Remove a key. It stops working at once.
+
+      php bin/wgl check-updates        Compare this version against the release feed.
+      php bin/wgl version
+
+    Options: --instance <name> for a named install (configuration in
+    /etc/webgentic-local-<name>/), or --config <path> for any other configuration file
+    (or set WGL_CONFIG). Without either: /etc/webgentic-local/config.php.
+    HELP);
+
+    return 0;
+}
+
+/** Prints a line. On a terminal it is wrapped between words; a file or a pipe gets it as it is. */
+function line(string $text = '', ?int $hang = null): void
+{
+    fwrite(STDOUT, onScreen($text, $hang) . "\n");
+}
+
+function onScreen(string $text, ?int $hang = null): string
+{
+    static $width = null;
+
+    if (!stream_isatty(STDOUT)) {
+        return $text;
+    }
+
+    if ($width === null) {
+        $width = (int) getenv('COLUMNS');
+
+        if ($width <= 0 && DIRECTORY_SEPARATOR === '/' && function_exists('shell_exec')) {
+            // "stty size" says rows, then columns.
+            $width = (int) substr((string) strrchr(trim((string) @shell_exec('stty size 2>/dev/null')), ' '), 1);
+        }
+
+        $width = $width > 0 ? max(40, $width) : 100;
+    }
+
+    return Console::wrap($text, $width, $hang);
+}
+
+function ask(string $question, string $default = ''): string
+{
+    // install --yes takes the default for every question that has one.
+    if ($default !== '' && getenv('WGL_ASSUME_DEFAULTS') === '1') {
+        return $default;
+    }
+
+    fwrite(STDOUT, onScreen($question . ($default !== '' ? ' [' . $default . ']' : '')) . ': ');
+    $answer = trim((string) fgets(STDIN));
+
+    return $answer !== '' ? $answer : $default;
+}
+
+/**
+ * Read a password without echoing it.
+ *
+ * `stty -echo` turns echo off on a terminal. Where that cannot be done (Windows, or input from
+ * a pipe), the password is still read and a warning says it was visible.
+ */
+function promptSecret(string $question): string
+{
+    fwrite(STDOUT, $question . ': ');
+
+    $hidden = false;
+
+    if (DIRECTORY_SEPARATOR === '/' && function_exists('shell_exec') && stream_isatty(STDIN)) {
+        @shell_exec('stty -echo 2>/dev/null');
+        $hidden = true;
+    }
+
+    $value = (string) fgets(STDIN);
+
+    if ($hidden) {
+        @shell_exec('stty echo 2>/dev/null');
+        fwrite(STDOUT, "\n");
+    } else {
+        fwrite(STDOUT, "\n");
+        fwrite(STDERR, "(The password was visible as you typed it. Clear your terminal.)\n");
+    }
+
+    return rtrim($value, "\r\n");
+}
+
+/**
+ * @param list<string> $arguments
+ * @return array<string, string|bool>
+ */
+function parseOptions(array $arguments): array
+{
+    $options = [];
+    $positional = 0;
+    // These take no value, so the word after one of them stays a word of its own: an email
+    // address taken as its value would leave a command acting on every account.
+    $flags = [
+        'back', 'console', 'count', 'csv', 'delete-data', 'dry-run', 'folder-optional', 'force', 'help', 'json', 'last', 'no-browser',
+        'no-claim', 'no-site-commands', 'patch', 'quiet', 'recorded', 'require-checks', 'sessions-only', 'skip-claude-check',
+        'skip-permissions', 'test', 'waiting', 'yes',
+    ];
+
+    for ($i = 0; $i < count($arguments); $i++) {
+        $argument = $arguments[$i];
+
+        if (str_starts_with($argument, '--')) {
+            $name = substr($argument, 2);
+
+            if (str_contains($name, '=')) {
+                [$name, $value] = explode('=', $name, 2);
+                $options[$name] = $value;
+                continue;
+            }
+
+            $next = $arguments[$i + 1] ?? null;
+
+            if (!in_array($name, $flags, true) && $next !== null && !str_starts_with($next, '--')) {
+                $options[$name] = $next;
+                $i++;
+                continue;
+            }
+
+            $options[$name] = true;
+            continue;
+        }
+
+        $options[$positional] = $argument;
+        $positional++;
+    }
+
+    return $options;
+}

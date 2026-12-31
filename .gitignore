@@ -1,0 +1,17 @@
+# Composer
+/vendor/
+
+# State this install creates for itself, never the repository's business
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# The browser that ships with the product is installed here, never committed
+/browser/node_modules/
+/browser/browsers/

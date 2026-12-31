@@ -1,0 +1,296 @@
+:root {
+  --navy: #1d2a33;
+  --sand: #f6f4ef;
+  --sea: #1f6f8b;
+  --book: #1f4ed8;
+  --line: #e5e0d6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: var(--navy);
+  background: #ffffff;
+  line-height: 1.55;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1.15;
+}
+
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 48px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-family: Georgia, serif;
+  font-size: 22px;
+  font-weight: bold;
+  color: var(--navy);
+  text-decoration: none;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.site-nav a {
+  color: var(--navy);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.site-nav .nav-book {
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--book);
+  color: #ffffff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+main section {
+  padding: 64px 48px;
+}
+
+main section > h2 {
+  margin: 0 0 24px;
+  font-size: 32px;
+}
+
+.hero {
+  padding: 96px 48px 88px;
+  background: #e8f0f2;
+}
+
+.hero-inner {
+  max-width: 760px;
+}
+
+.hero h1,
+.page-intro h1 {
+  margin: 0 0 16px;
+  font-size: 52px;
+}
+
+.hero-lead {
+  max-width: 600px;
+  margin: 0 0 28px;
+  font-size: 20px;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.btn {
+  display: inline-block;
+  padding: 13px 22px;
+  border-radius: 6px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-book {
+  background: var(--book);
+  color: #ffffff;
+}
+
+.btn-quiet {
+  border: 1px solid var(--navy);
+  color: var(--navy);
+}
+
+.features,
+.reviews {
+  background: var(--sand);
+}
+
+.feature-grid,
+.room-grid,
+.review-grid,
+.contact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 20px;
+  max-width: 1100px;
+}
+
+.feature,
+.room-card,
+.contact-card {
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.feature h3,
+.room-card h3 {
+  margin: 0 0 8px;
+  font-size: 21px;
+}
+
+.contact-card h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+}
+
+.price {
+  color: var(--sea);
+  font-weight: 700;
+}
+
+.review {
+  margin: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.review p {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-style: italic;
+}
+
+.review footer {
+  color: #5b6770;
+  font-size: 14px;
+}
+
+.faq details {
+  max-width: 760px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.faq summary {
+  font-size: 17px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.find-us p {
+  margin: 4px 0;
+  font-size: 17px;
+}
+
+.cta-band {
+  background: var(--navy);
+  color: #ffffff;
+  text-align: center;
+}
+
+.cta-band h2 {
+  color: #ffffff;
+}
+
+.cta-band p {
+  margin: 0 0 24px;
+  font-size: 18px;
+}
+
+.page-intro {
+  background: #e8f0f2;
+}
+
+.site-footer {
+  padding: 40px 48px 24px;
+  background: #f0ede6;
+  color: #44515a;
+  font-size: 14px;
+}
+
+.footer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 24px;
+}
+
+.footer-head,
+.footer-brand {
+  color: var(--navy);
+  font-weight: 700;
+}
+
+.site-footer ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-footer a {
+  color: #44515a;
+}
+
+.copyright {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid #ddd6c8;
+}
+
+@media (max-width: 700px) {
+  main section,
+  .hero,
+  .site-header,
+  .site-footer {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .hero h1,
+  .page-intro h1 {
+    font-size: 38px;
+  }
+
+  .site-nav {
+    gap: 12px;
+  }
+}
+
+/* On a phone the name stands above the menu, so no link is squeezed. */
+@media (max-width: 640px) {
+  .site-header {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    padding: 12px 20px;
+  }
+
+  .brand {
+    width: 100%;
+  }
+
+  .site-nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .site-nav a {
+    padding: 10px 0;
+  }
+
+  .site-nav .nav-book {
+    padding: 10px 12px;
+  }
+}

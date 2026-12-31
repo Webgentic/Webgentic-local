@@ -1,0 +1,12 @@
+{
+  "name": "webgentic-local-browser",
+  "private": true,
+  "description": "Looks at the pages of one website: pictures of what a visitor sees, and facts about them.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

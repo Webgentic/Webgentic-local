@@ -1,0 +1,7 @@
+[
+    { "id": 20, "job": 6, "step": 1, "page": "", "change_id": 57, "state": "published" },
+    { "id": 21, "job": 6, "step": 2, "page": "/rooms.php", "change_id": 63, "state": "kept" },
+    { "id": 22, "job": 6, "step": 3, "page": "/contact.php", "change_id": 59, "state": "waiting" },
+    { "id": 24, "job": 6, "step": 5, "page": "/", "change_id": 61, "state": "undone" },
+    { "id": 25, "job": 6, "step": 6, "page": "/breakfast.php", "change_id": 62, "state": "dropped" }
+]

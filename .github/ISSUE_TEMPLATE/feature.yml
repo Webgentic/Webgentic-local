@@ -1,0 +1,20 @@
+name: An idea
+description: Something you would like Webgentic Local to do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public, so please leave out passwords, tokens and anything about your customers.
+        A security hole does not belong here: SECURITY.md says how to tell us privately.
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: The job you want done matters more than the button you would add.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?

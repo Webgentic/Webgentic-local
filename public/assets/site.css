@@ -1,0 +1,94 @@
+/* The parts of Settings drawn by script, the server's commands, and the lists in Improve.
+   Uses the interface's own variables. */
+
+.site-body { display: flex; flex-direction: column; gap: 0; }
+.site-section-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.site-note { margin: 0; }
+.site-problem { color: var(--err); }
+
+.site-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.site-label { font-size: 14px; font-weight: 600; }
+.site-month { width: auto; min-width: 170px; }
+.site-textarea { min-height: 140px; padding: 10px 12px; font-family: var(--font-mono); font-size: 14px; line-height: 1.5; resize: vertical; }
+#site-house-words { min-height: 106px; }
+.site-textarea[readonly] { background: var(--bg-subtle); }
+.site-note-inline { font-size: 14px; }
+
+.site-link-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-decoration: none;
+    cursor: pointer;
+}
+.site-link-btn .ico { width: 16px; height: 16px; }
+
+.site-code {
+    display: block;
+    padding: 10px 12px;
+    border-radius: var(--radius-btn);
+    background: var(--bg-subtle);
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    user-select: all;
+}
+/* A command on one line that scrolls in its own box: no option or path is broken, and the page is never wider. */
+.site-code-line { overflow-x: auto; overflow-wrap: normal; white-space: pre; text-wrap: nowrap; }
+/* A command to copy by hand: all of it can be read, broken only between its words. */
+.site-code-whole { overflow-wrap: normal; white-space: normal; text-wrap: wrap; }
+.settings-part .site-code { margin: 6px 0 10px; }
+.code-row { flex-wrap: nowrap; align-items: center; margin: 6px 0 10px; }
+.settings-part .code-row .site-code { flex: 1 1 0; min-width: 0; margin: 0; }
+/* Room for "Copied" and its tick, so the box does not move when the button is pressed. */
+.code-row .btn-secondary { flex: none; min-width: 108px; }
+
+/* Results */
+.site-result { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.site-result:empty { display: none; }
+.site-working { margin: 0; font-size: 14px; color: var(--text-muted); }
+.site-summary { margin: 0; font-size: 15px; font-weight: 600; }
+.site-summary.site-ok { color: var(--ok); }
+.site-summary.site-bad { color: var(--err); }
+
+.site-map-text {
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-btn);
+    background: var(--bg-subtle);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 360px;
+    overflow-y: auto;
+}
+
+.settings-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.settings-part[hidden] { display: none; }
+/* A part's main button keeps to its label, like the buttons in a row beside it. */
+.site-section-body > button { align-self: flex-start; }
+
+/* The headings over the two lists in Improve. */
+h3.site-group { display: block; margin: 22px 0 2px; padding: 0 2px; font-size: 17px; font-weight: 700; line-height: 1.3; color: var(--text); }
+
+@media (max-width: 480px) {
+    .site-month { width: 100%; }
+}
+
+/* The to do list and saved requests inside Improve. */
+.own-jobs-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 2px 16px; }
+.own-jobs-body .todo-list, .own-jobs-body .saved-list { overflow: visible; max-height: none; }
+.own-saved { gap: 4px; }
+.own-saved .saved-use, .own-saved .menu-row { margin: 0 -2px; padding-left: 2px; }
+.own-saved .saved-use { flex: 1 1 0; min-width: 0; font-size: 15px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
+.own-saved #saved-add:disabled .menu-row-left svg { display: none; }
+/* The same button as Start in the list above it. */
+.own-saved .saved-send { min-height: 44px; padding: 0 16px; font-size: 14px; font-weight: 600; }
+.own-saved .saved-use, .own-saved .menu-row-left, .own-jobs-body .todo-body { text-wrap: balance; }
+.own-saved .field-note { margin: 0; }
+.own-saved .field-note:empty { display: none; }

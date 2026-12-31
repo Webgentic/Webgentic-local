@@ -1,0 +1,33 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Make the ticked groups of one plan, in a process of its own, so that it goes on with every
+ * browser shut (Bridge\PlanTools).
+ *
+ * Usage: wgl-plan --config <path> --plan <id>
+ */
+
+use Webgentic\Local\App;
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+$given = getopt('', ['config:', 'plan:']);
+$planId = (int) ($given['plan'] ?? 0);
+
+if ($planId <= 0) {
+    fwrite(STDERR, "wgl-plan: --plan <id> is required\n");
+
+    exit(2);
+}
+
+try {
+    App::fromConfigFile((string) ($given['config'] ?? (getenv('WGL_CONFIG') ?: '/etc/webgentic-local/config.php')))
+        ->handler()->runPlan($planId);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'wgl-plan: ' . $e->getMessage() . PHP_EOL);
+
+    exit(1);
+}

@@ -1,0 +1,861 @@
+parameters:
+	ignoreErrors:
+		-
+			message: "#^Parameter \\#5 \\$length of function file_get_contents expects int\\<0, max\\>\\|null, int given\\.$#"
+			count: 1
+			path: public/index.php
+
+		-
+			message: "#^Parameter \\#2 \\$length of function fread expects int\\<1, max\\>, int\\<0, max\\> given\\.$#"
+			count: 1
+			path: src/Agent/StreamLog.php
+
+		-
+			message: "#^Offset 'pid' on array\\{command\\: string, pid\\: int, running\\: bool, signaled\\: bool, stopped\\: bool, exitcode\\: int, termsig\\: int, stopsig\\: int\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Agent/TurnRunner.php
+
+		-
+			message: "#^Parameter \\#1 \\$process of function proc_close expects resource, resource\\|null given\\.$#"
+			count: 1
+			path: src/Agent/TurnRunner.php
+
+		-
+			message: "#^Parameter \\#1 \\$process of function proc_get_status expects resource, resource\\|null given\\.$#"
+			count: 1
+			path: src/Agent/TurnRunner.php
+
+		-
+			message: "#^Parameter \\#2 \\$length of function fread expects int\\<1, max\\>, int given\\.$#"
+			count: 1
+			path: src/Agent/TurnRunner.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Agent\\\\TurnRunner\\:\\:\\$process \\(resource\\|null\\) does not accept resource\\|false\\.$#"
+			count: 1
+			path: src/Agent/TurnRunner.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\App\\:\\:database\\(\\) should return Webgentic\\\\Local\\\\Storage\\\\Database but returns Webgentic\\\\Local\\\\Storage\\\\Database\\|null\\.$#"
+			count: 1
+			path: src/App.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Attach\\\\FilePolicy\\:\\:judge\\(\\) should return array\\{accepted\\: array\\<int, array\\{display_name\\: string, ext\\: string, kind\\: string, path\\: string, bytes\\: int, sha256\\: string, text_path\\: string\\|null\\}\\>, refused\\: array\\<int, array\\{display_name\\: string, reason\\: string\\}\\>\\} but returns array\\{accepted\\: array\\{array\\{display_name\\: string, ext\\: string, kind\\: string, path\\: string, bytes\\: int, sha256\\: string, text_path\\: string\\|null\\}\\|array\\{reason\\: string\\}\\}, refused\\: array\\{\\}\\}\\.$#"
+			count: 1
+			path: src/Attach/FilePolicy.php
+
+		-
+			message: "#^Offset 'bytes' does not exist on array\\{display_name\\: string, ext\\: string, kind\\: string, path\\: string, bytes\\: int, sha256\\: string, text_path\\: string\\|null\\}\\|array\\{reason\\: string\\}\\.$#"
+			count: 1
+			path: src/Attach/FilePolicy.php
+
+		-
+			message: "#^Offset 'kind' does not exist on array\\{kind\\: string, ext\\: string\\}\\|array\\{reason\\: string\\}\\.$#"
+			count: 1
+			path: src/Attach/FilePolicy.php
+
+		-
+			message: "#^Parameter \\#2 \\$verdict of method Webgentic\\\\Local\\\\Attach\\\\FilePolicy\\:\\:store\\(\\) expects array\\{kind\\: string, ext\\: string\\}, array\\{kind\\: string, ext\\: string\\}\\|array\\{reason\\: string\\} given\\.$#"
+			count: 1
+			path: src/Attach/FilePolicy.php
+
+		-
+			message: "#^Strict comparison using \\=\\=\\= between non\\-empty\\-string and '' will always evaluate to false\\.$#"
+			count: 1
+			path: src/Auth/PasswordHasher.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Auth\\\\UserStore\\:\\:remove\\(\\) should return string\\|false\\|null but returns bool\\|string\\|null\\.$#"
+			count: 1
+			path: src/Auth/UserStore.php
+
+		-
+			message: "#^Cannot call method dropPicture\\(\\) on Webgentic\\\\Local\\\\Cms\\\\ContentBridge\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Match expression does not handle remaining value\\: string$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:askReader\\(\\) should return array\\{status\\: string, session_id\\: string\\|null, reason\\: string\\|null, text\\: string\\} but returns non\\-empty\\-array\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:improveCounts\\(\\) should return array\\{array\\{high\\: int, medium\\: int, low\\: int\\}, int, string\\} but returns array\\{non\\-empty\\-array\\<int\\<0, max\\>\\>, int\\<0, max\\>, 'attention'\\|'better'\\|'good'\\}\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:monthReport\\(\\) should return array\\{name\\: string, html\\: string, count\\: int\\} but returns array\\<string, mixed\\>\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:pictureHits\\(\\) should return array\\<int, array\\{path\\: string, bytes\\: string, offset\\: int, length\\: int, line\\: int, words\\: string, tag\\: string, name\\: string, \\.\\.\\.\\}\\> but returns array\\<int\\<0, max\\>, array\\{path\\: string, bytes\\: string, offset\\: int, length\\: int, line\\: int\\<1, max\\>, words\\: string, attributes\\: array\\<string, array\\{at\\: int, from\\: int, to\\: int, end\\: int, quote\\: string\\}\\>, name\\: array\\{int, int\\}, \\.\\.\\.\\}\\>\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'conversation_id' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 2
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'fingerprint' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'id' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 5
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'more' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'n' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 3
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'request' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'skill' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'state' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 2
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'title' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'user_id' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 2
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'web' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 'why' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Offset 1 on array\\{string, string, string\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$callback of function array_map expects \\(callable\\(int\\|string, mixed\\)\\: mixed\\)\\|null, Closure\\(string, string\\)\\: non\\-falsy\\-string given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$callback of function array_map expects \\(callable\\(string\\|false\\)\\: mixed\\)\\|null, Closure\\(string\\)\\: array\\{string, ''\\} given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$mask of static method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:partTexts\\(\\) expects string, string\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$row of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:keepImprove\\(\\) expects array, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$row of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:makeImproveReport\\(\\) expects array\\<string, mixed\\>, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$row of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:makeProof\\(\\) expects array\\<string, mixed\\>, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$row of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:pruneImprove\\(\\) expects array, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$split of static method Webgentic\\\\Local\\\\Change\\\\TextLocator\\:\\:locate\\(\\) expects array\\{prefix\\: array\\<int, string\\>, old\\: array\\<int, string\\>, new\\: array\\<int, string\\>, suffix\\: array\\<int, string\\>\\}, array\\{prefix\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, old\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, new\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, suffix\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>\\} given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$things of static method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:planThingNames\\(\\) expects array\\<string, mixed\\>, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#1 \\$things of static method Webgentic\\\\Local\\\\Plan\\\\Checks\\:\\:run\\(\\) expects array\\<string, mixed\\>, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#2 \\$read of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:planKnown\\(\\) expects array\\<string, mixed\\>, array\\<int, array\\<string, mixed\\>\\> given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#3 \\$things of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:planSince\\(\\) expects array\\<string, mixed\\>, array\\<string, mixed\\>\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#4 \\$groups of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:planKeep\\(\\) expects array\\<int, array\\{name\\: string, why\\: string, ticked\\: bool, off\\: string, each\\: string, check\\: string, refs\\: array\\<int, string\\>\\}\\>, non\\-empty\\-array\\<int, array\\<string, mixed\\>\\> given\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Parameter \\#5 \\$onPid of method Webgentic\\\\Local\\\\Bridge\\\\Handler\\:\\:askReader\\(\\) expects \\(Closure\\(int\\)\\: void\\)\\|null, Closure\\(int\\)\\: int given\\.$#"
+			count: 2
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Bridge/Handler.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Bridge\\\\Server\\:\\:\\$socket is never read, only written\\.$#"
+			count: 1
+			path: src/Bridge/Server.php
+
+		-
+			message: "#^Parameter \\#1 \\$process of function proc_close expects resource, resource\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Parameter \\#1 \\$process of function proc_get_status expects resource, resource\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Parameter \\#1 \\$process of function proc_terminate expects resource, resource\\|null given\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Bridge\\\\SiteCommands\\:\\:\\$left \\(array\\<int, resource\\>\\) does not accept array\\<int, resource\\|null\\>\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Bridge\\\\SiteCommands\\:\\:\\$list \\(array\\{waiting\\: array\\<int, array\\<int, string\\>\\>, failed\\: array\\<int, string\\>\\}\\|null\\) does not accept array\\{waiting\\: non\\-empty\\-array\\<int\\<0, max\\>, non\\-empty\\-array\\<int, string\\>\\>, failed\\?\\: array\\<int, string\\>\\}\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Bridge\\\\SiteCommands\\:\\:\\$list \\(array\\{waiting\\: array\\<int, array\\<int, string\\>\\>, failed\\: array\\<int, string\\>\\}\\|null\\) does not accept array\\{waiting\\?\\: array\\<int, array\\<int, string\\>\\>, failed\\: array\\<int, string\\>\\}\\.$#"
+			count: 1
+			path: src/Bridge/SiteCommands.php
+
+		-
+			message: "#^Cannot access offset 'scheme' on array\\{scheme\\?\\: string, host\\?\\: string, port\\?\\: int\\<0, 65535\\>, user\\?\\: string, pass\\?\\: string, path\\?\\: string, query\\?\\: string, fragment\\?\\: string\\}\\|false\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^Cannot access offset 2 on array\\{0\\: int\\<0, max\\>, 1\\: int\\<0, max\\>, 2\\: int, 3\\: string, mime\\: string, channels\\?\\: int, bits\\?\\: int\\}\\|false\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^Expression on left side of \\?\\? is not nullable\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^If condition is always true\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Browser\\\\Browser\\:\\:open\\(\\) should return array\\{resource\\|false, array\\<int, resource\\>\\} but returns array\\{resource, array\\{mixed, resource\\|false, resource\\|false\\}\\}\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^Right side of && is always true\\.$#"
+			count: 1
+			path: src/Browser/Browser.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Change\\\\Branches\\:\\:\\$shuts \\(array\\<int, int\\>\\) does not accept array\\<int\\|string, int\\>\\.$#"
+			count: 1
+			path: src/Change/Branches.php
+
+		-
+			message: "#^If condition is always false\\.$#"
+			count: 1
+			path: src/Change/DataRules.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\MonthReport\\:\\:monthRange\\(\\) should return array\\{int, int\\} but returns array\\{int\\|false, int\\|false\\}\\.$#"
+			count: 1
+			path: src/Change/MonthReport.php
+
+		-
+			message: "#^Parameter \\#1 \\$token of static method Webgentic\\\\Local\\\\Change\\\\PreviewGate\\:\\:works\\(\\) expects array\\{kind\\: string, text\\: string, inside\\: string\\}, array given\\.$#"
+			count: 1
+			path: src/Change/PreviewGate.php
+
+		-
+			message: "#^Comparison operation \"\\>\" between 0 and 0 is always false\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:judge\\(\\) should return array\\{path\\: string, safe\\: bool, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, structural\\: bool, wording\\: bool, blocks\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, \\.\\.\\.\\} but returns array\\<string, mixed\\>\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:judge\\(\\) should return array\\{path\\: string, safe\\: bool, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, structural\\: bool, wording\\: bool, blocks\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, \\.\\.\\.\\} but returns array\\{path\\: string, safe\\: bool, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, structural\\: bool\\}\\.$#"
+			count: 3
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:markup\\(\\) should return array\\{path\\: string, safe\\: bool, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, structural\\: bool\\} but returns array\\{path\\: string, safe\\: true, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\<string, string\\>\\>, structural\\: bool, blocks\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, marks\\: array\\<int, string\\>\\}\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:markup\\(\\) should return array\\{path\\: string, safe\\: bool, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\{before\\: string, after\\: string\\}\\>, structural\\: bool\\} but returns array\\{path\\: string, safe\\: true, reason\\: string, css\\: string\\|null, text\\: array\\<int, array\\<string, string\\>\\>, structural\\: bool\\}\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:matchLines\\(\\) should return array\\{array\\<int, int\\>, array\\<int, array\\{int, int, int, int\\}\\>\\}\\|null but returns array\\{array\\<int\\<0, max\\>, int\\<0, max\\>\\>, array\\<int\\<0, max\\>, array\\{int\\<0, max\\>, int, int\\<0, max\\>\\|null, int\\}\\>\\}\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Offset 'template' on array\\{\\} on left side of \\?\\? does not exist\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Offset 1 on array\\{0\\: string, 1\\: string, 2\\?\\: string, 3\\?\\: non\\-empty\\-string\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 2
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Offset 1 on array\\{non\\-falsy\\-string, int\\<\\-1, max\\>\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Offset 1 on array\\{string, '', '', non\\-empty\\-string\\}\\|array\\{string, '', non\\-empty\\-string\\}\\|array\\{string, non\\-empty\\-string\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Parameter \\#1 \\$pairs of static method Webgentic\\\\Local\\\\Change\\\\PreviewSafety\\:\\:withClasses\\(\\) expects array\\<int, array\\{before\\: string, after\\: string\\}\\>, array\\<int, array\\<string, string\\>\\> given\\.$#"
+			count: 1
+			path: src/Change/PreviewSafety.php
+
+		-
+			message: "#^Offset 0 does not exist on array\\{string, string\\}\\|null\\.$#"
+			count: 1
+			path: src/Change/Reverter.php
+
+		-
+			message: "#^Binary operation \"\\.\" between \"\\\\001\" and array\\<int, int\\>\\|string results in an error\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Cannot access property \\$written on Webgentic\\\\Local\\\\Change\\\\FileFunctions\\|null\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Cannot call method does\\(\\) on Webgentic\\\\Local\\\\Change\\\\FileFunctions\\|null\\.$#"
+			count: 2
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Cannot call method places\\(\\) on Webgentic\\\\Local\\\\Change\\\\FileFunctions\\|null\\.$#"
+			count: 2
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:unmark\\(\\) should return array\\{string, string, string\\} but returns non\\-empty\\-array\\<int, string\\>\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Parameter \\#3 \\$shuts of method Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:catchesAll\\(\\) expects array\\<int, int\\>, array\\<int, int\\>\\|null given\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Parameter \\#4 \\$passed of method Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:looked\\(\\) expects array\\{bool, string\\}\\|null, array\\|null given\\.$#"
+			count: 3
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:\\$chain \\(array\\{array\\<string, array\\{bool, string\\}\\>, array\\<string, array\\{bool, string\\}\\>\\|null, bool, bool\\}\\|null\\) does not accept array\\{1\\: non\\-empty\\-array\\<string, array\\{bool, string\\}\\|null\\>\\}\\|array\\{array\\<string, array\\{bool, string\\}\\>, non\\-empty\\-array\\<string, array\\{bool, string\\}\\|null\\>, bool, bool\\}\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:\\$chain \\(array\\{array\\<string, array\\{bool, string\\}\\>, array\\<string, array\\{bool, string\\}\\>\\|null, bool, bool\\}\\|null\\) does not accept array\\{array\\<string, array\\{bool, string\\}\\>, array\\<string, array\\{bool, string\\}\\>\\|null, bool, bool\\}\\|array\\{array\\<string, array\\{bool, string\\}\\>\\}\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Property Webgentic\\\\Local\\\\Change\\\\SecurityRules\\:\\:\\$chain \\(array\\{array\\<string, array\\{bool, string\\}\\>, array\\<string, array\\{bool, string\\}\\>\\|null, bool, bool\\}\\|null\\) does not accept array\\|null\\.$#"
+			count: 1
+			path: src/Change/SecurityRules.php
+
+		-
+			message: "#^Cannot use array destructuring on array\\<int, int\\|string\\>\\|false\\.$#"
+			count: 1
+			path: src/Change/TextLocator.php
+
+		-
+			message: "#^Parameter \\#1 \\$split of static method Webgentic\\\\Local\\\\Change\\\\TextLocator\\:\\:candidates\\(\\) expects array\\{prefix\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, old\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, new\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>, suffix\\: array\\<int, array\\{t\\: string, s\\: bool\\}\\>\\}, array\\{prefix\\: array\\<int, string\\>, old\\: array\\<int, string\\>, new\\: array\\<int, string\\>, suffix\\: array\\<int, string\\>\\} given\\.$#"
+			count: 1
+			path: src/Change/TextLocator.php
+
+		-
+			message: "#^Offset 2 on array\\{0\\: string, 1\\: numeric\\-string, 2\\: ''\\|numeric\\-string, 3\\: numeric\\-string, 4\\?\\: numeric\\-string\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Change/UnifiedDiff.php
+
+		-
+			message: "#^Else branch is unreachable because ternary operator condition is always true\\.$#"
+			count: 1
+			path: src/Cli/ApacheSite.php
+
+		-
+			message: "#^Offset 1 does not exist on array\\{0\\: string, 1\\?\\: non\\-empty\\-string, 2\\?\\: non\\-empty\\-string\\}\\.$#"
+			count: 2
+			path: src/Cli/ApacheSite.php
+
+		-
+			message: "#^Offset 1 on array\\{array\\<int, string\\>, array\\<int, non\\-empty\\-string\\>\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Cli/ApacheSite.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkBinary\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkBridge\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\{0\\: array, 1\\: array, 2\\?\\: array\\}\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkCodeOwner\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkConfigMode\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkConfigOutsideDocRoot\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkContentPathsExist\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkCredential\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\{0\\: array, 1\\: array, 2\\?\\: array, 3\\?\\: array, 4\\?\\: array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\}\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkCredentialFiles\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkDataLocation\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkDock\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\{array, array\\}\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkFilesRoot\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkGuardFolders\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkHttp\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\<int, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkHttps\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkOutside\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkPreview\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\{array\\}\\.$#"
+			count: 2
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkPreview\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkRepositoryScope\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkSecretScanner\\(\\) should return array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\} but returns array\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkUserSplit\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\{array\\}\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkUserSplit\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 2
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:checkWebCannotRead\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\Doctor\\:\\:run\\(\\) should return array\\<int, array\\{severity\\: string, check\\: string, detail\\: string, remedy\\: string\\}\\> but returns non\\-empty\\-array\\<int, array\\>\\.$#"
+			count: 1
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 3
+			path: src/Cli/Doctor.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Cli\\\\NginxSite\\:\\:servers\\(\\) should return array\\<int, array\\{line\\: int, end\\: int, listen\\: array\\<int, string\\>, server_name\\: array\\<int, string\\>, root\\: array\\<int, string\\>\\}\\> but returns array\\<int, array\\{end\\: int\\<1, max\\>, line\\?\\: int\\<0, max\\>, listen\\?\\: array\\{\\}, root\\?\\: array\\{\\}, server_name\\?\\: array\\{\\}\\}\\>\\.$#"
+			count: 1
+			path: src/Cli/NginxSite.php
+
+		-
+			message: "#^Parameter \\#2 of callable callable\\(string, array\\<string, int\\>\\)\\: bool expects array\\<string, int\\>, array\\<int\\|string, int\\> given\\.$#"
+			count: 1
+			path: src/Cli/SiteFiles.php
+
+		-
+			message: "#^Parameter \\#2 \\$node of function browserSudoRule expects string, string\\|null given\\.$#"
+			count: 1
+			path: src/Cli/commands/browser.php
+
+		-
+			message: "#^Offset 1 does not exist on array\\{0\\?\\: string, 1\\?\\: non\\-falsy\\-string&numeric\\-string\\}\\.$#"
+			count: 1
+			path: src/Cli/commands/history.php
+
+		-
+			message: "#^Parameter \\#1 \\$d of static method Webgentic\\\\Local\\\\Cli\\\\Blame\\:\\:formatDetail\\(\\) expects array\\<string, mixed\\>, array\\<int\\|string, mixed\\> given\\.$#"
+			count: 1
+			path: src/Cli/commands/history.php
+
+		-
+			message: "#^Parameter \\#1 \\$runs of static method Webgentic\\\\Local\\\\Cli\\\\Blame\\:\\:formatRuns\\(\\) expects array\\<int, array\\<string, mixed\\>\\>, array\\<int\\|string, mixed\\> given\\.$#"
+			count: 1
+			path: src/Cli/commands/history.php
+
+		-
+			message: "#^Variable \\$match might not be defined\\.$#"
+			count: 1
+			path: src/Cli/commands/history.php
+
+		-
+			message: "#^Binary operation \"\\+\" between int\\|string and 1 results in an error\\.$#"
+			count: 1
+			path: src/Cli/commands/improve.php
+
+		-
+			message: "#^Offset 'read' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Cli/commands/improve.php
+
+		-
+			message: "#^Parameter \\#1 \\$binary of static method Webgentic\\\\Local\\\\Agent\\\\ClaudeCheck\\:\\:startAs\\(\\) expects string, string\\|null given\\.$#"
+			count: 1
+			path: src/Cli/commands/install.php
+
+		-
+			message: "#^Parameter \\#1 \\$binary of static method Webgentic\\\\Local\\\\Agent\\\\ClaudeCheck\\:\\:version\\(\\) expects string, string\\|null given\\.$#"
+			count: 1
+			path: src/Cli/commands/install.php
+
+		-
+			message: "#^Right side of && is always true\\.$#"
+			count: 1
+			path: src/Cli/commands/install.php
+
+		-
+			message: "#^Empty array passed to foreach\\.$#"
+			count: 1
+			path: src/Cli/commands/requests.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Cms/ContentBridge.php
+
+		-
+			message: "#^Parameter \\#1 \\$string of function strlen expects string, string\\|false given\\.$#"
+			count: 1
+			path: src/Http/Kernel.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Notify/Webhook.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Picture/Maker.php
+
+		-
+			message: "#^Strict comparison using \\!\\=\\= between array\\{\\} and array\\{\\} will always evaluate to false\\.$#"
+			count: 1
+			path: src/Plan/PlanReply.php
+
+		-
+			message: "#^Binary operation \"\\-\" between non\\-falsy\\-string and int\\<1, max\\> results in an error\\.$#"
+			count: 1
+			path: src/Plan/Unasked.php
+
+		-
+			message: "#^Offset 'name' does not exist on array\\{says\\: string, before\\: int\\<min, \\-1\\>\\|int\\<1, max\\>, after\\: int, words\\: string, between\\: array\\<int, array\\<int, string\\>\\>, name\\?\\: string\\}\\.$#"
+			count: 1
+			path: src/Plan/Unasked.php
+
+		-
+			message: "#^Offset 0 does not exist on array\\{0\\?\\: string\\}\\.$#"
+			count: 1
+			path: src/Plan/Unasked.php
+
+		-
+			message: "#^Offset 1 does not exist on array\\{0\\?\\: string, 1\\?\\: non\\-empty\\-string\\}\\.$#"
+			count: 1
+			path: src/Plan/Unasked.php
+
+		-
+			message: "#^Argument of an invalid type array\\<int, array\\<int, int\\>\\>\\|null supplied for foreach, only iterables are supported\\.$#"
+			count: 1
+			path: src/Seo/AskFirst.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Seo\\\\AskFirst\\:\\:of\\(\\) should return array\\<int, array\\{path\\: string, kind\\: string, status\\: string, line\\: null, message\\: string\\}\\> but returns array\\<int\\<0, max\\>, array\\>\\.$#"
+			count: 1
+			path: src/Seo/AskFirst.php
+
+		-
+			message: "#^Offset 1 on array\\{array\\<int, string\\>, array\\<int, non\\-empty\\-string\\>\\} on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 2
+			path: src/Seo/AskFirst.php
+
+		-
+			message: "#^Offset int does not exist on array\\<int, array\\{kind\\: string, under\\: array\\<int, string\\>, after\\: array\\<int, string\\>, head\\: string, from\\: int, string\\: int\\}\\>\\|null\\.$#"
+			count: 1
+			path: src/Seo/AskFirst.php
+
+		-
+			message: "#^Parameter \\#1 \\$facts of static method Webgentic\\\\Local\\\\Seo\\\\PageFacts\\:\\:noindex\\(\\) expects array\\{noindex\\: array\\<int, string\\>\\}, array\\<string, mixed\\> given\\.$#"
+			count: 1
+			path: src/Seo/Audit.php
+
+		-
+			message: "#^Parameter \\#1 \\$robots of static method Webgentic\\\\Local\\\\Seo\\\\Crawlers\\:\\:access\\(\\) expects array\\{groups\\: array\\<int, array\\{agents\\: array\\<int, string\\>, rules\\: array\\<int, array\\{allow\\: bool, path\\: string\\}\\>\\}\\>, sitemaps\\: array\\<int, string\\>\\}, array\\<string, mixed\\> given\\.$#"
+			count: 1
+			path: src/Seo/Audit.php
+
+		-
+			message: "#^Offset 'asked' does not exist on array\\{end\\: string, says\\: string, if\\: bool, leaves\\: bool, after\\: array\\<int, string\\>, from\\: int, deep\\: int, last\\: string, \\.\\.\\.\\}\\|null\\.$#"
+			count: 1
+			path: src/Seo/Blocks.php
+
+		-
+			message: "#^Offset 'deep' does not exist on array\\{end\\: string, says\\: string, if\\: bool, leaves\\: bool, after\\: array\\<int, string\\>, from\\: int, deep\\: int, last\\: string, \\.\\.\\.\\}\\|null\\.$#"
+			count: 1
+			path: src/Seo/Blocks.php
+
+		-
+			message: "#^Offset 'if' does not exist on array\\{end\\: string, says\\: string, if\\: bool, leaves\\: bool, after\\: array\\<int, string\\>, from\\: int, deep\\: int, last\\: string, \\.\\.\\.\\}\\|null\\.$#"
+			count: 1
+			path: src/Seo/Blocks.php
+
+		-
+			message: "#^Parameter \\#1 \\$array of function reset expects array\\|object, array\\|null given\\.$#"
+			count: 1
+			path: src/Seo/Checks.php
+
+		-
+			message: "#^Parameter \\#1 \\$facts of static method Webgentic\\\\Local\\\\Seo\\\\PageFacts\\:\\:noindex\\(\\) expects array\\{noindex\\: array\\<int, string\\>\\}, array\\<string, mixed\\> given\\.$#"
+			count: 1
+			path: src/Seo/Checks.php
+
+		-
+			message: "#^Parameter \\#1 \\$value of function count expects array\\|Countable, array\\|null given\\.$#"
+			count: 1
+			path: src/Seo/Checks.php
+
+		-
+			message: "#^Offset 'preview' does not exist on array\\{titles\\: array\\<int, string\\>, description\\: string\\|null, robots\\: string\\|null, noindex\\: array\\<int, string\\>, canonical\\: array\\<int, string\\>, hreflang\\: array\\<int, array\\{lang\\: string, href\\: string\\}\\>, lang\\: string\\|null, viewport\\: string\\|null, \\.\\.\\.\\}\\.$#"
+			count: 1
+			path: src/Seo/Draft.php
+
+		-
+			message: "#^Comparison operation \"\\>\" between 0 and 0 is always false\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Left side of \\|\\| is always false\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Seo\\\\PageFacts\\:\\:read\\(\\) should return array\\{titles\\: array\\<int, string\\>, description\\: string\\|null, robots\\: string\\|null, noindex\\: array\\<int, string\\>, canonical\\: array\\<int, string\\>, hreflang\\: array\\<int, array\\{lang\\: string, href\\: string\\}\\>, lang\\: string\\|null, viewport\\: string\\|null, \\.\\.\\.\\} but returns non\\-empty\\-array\\<string, mixed\\>\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Offset 'level' does not exist on array\\|null\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Result of && is always false\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Right side of \\|\\| is always false\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Strict comparison using \\!\\=\\= between null and null will always evaluate to false\\.$#"
+			count: 1
+			path: src/Seo/PageFacts.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Skill\\\\SiteFacts\\:\\:plugins\\(\\) should return array\\<int, array\\{name\\: string, file\\: string, version\\: string, active\\: bool\\|null, must_use\\: bool, changed\\: string\\|null\\}\\> but returns array\\<int, array\\<string, mixed\\>\\>\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Skill\\\\SiteFacts\\:\\:security\\(\\) should return array\\<int, array\\{id\\: string, state\\: 'bad'\\|'look'\\|'ok'\\|'unknown', title\\: string, evidence\\: string\\}\\> but returns array\\<int, array\\{id\\: string, state\\: string, title\\: string, evidence\\: string\\}\\>\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Offset 'default_role' does not exist on array\\<string, mixed\\>\\|null\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Offset 0 does not exist on string\\|null\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Parameter \\#1 \\$string of function substr expects string, string\\|null given\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Parameter \\#5 \\$length of function file_get_contents expects int\\<0, max\\>\\|null, int given\\.$#"
+			count: 1
+			path: src/Skill/SiteFacts.php
+
+		-
+			message: "#^Offset mixed on array\\{\\} on left side of \\?\\?\\= does not exist\\.$#"
+			count: 1
+			path: src/Support/Config.php
+
+		-
+			message: "#^Cannot access offset 'ino' on array\\{0\\: int, 1\\: int, 2\\: int, 3\\: int, 4\\: int, 5\\: int, 6\\: int, 7\\: int, \\.\\.\\.\\}\\|false\\.$#"
+			count: 1
+			path: src/Vcs/Git.php
+
+		-
+			message: "#^Method Webgentic\\\\Local\\\\Vcs\\\\PullHost\\:\\:open\\(\\) should return array\\{number\\: int, url\\: string\\} but returns array\\.$#"
+			count: 2
+			path: src/Vcs/PullHost.php
+
+		-
+			message: "#^Offset 'host' does not exist on array\\{scheme\\: 'http'\\|'https', host\\?\\: string, port\\?\\: int\\<0, 65535\\>, user\\?\\: string, pass\\?\\: string, path\\?\\: string, query\\?\\: string, fragment\\?\\: string\\}\\.$#"
+			count: 1
+			path: src/Vcs/PullHost.php
+
+		-
+			message: "#^Parameter \\#1 \\$answer of method Webgentic\\\\Local\\\\Vcs\\\\PullHost\\:\\:expect\\(\\) expects array\\{status\\: int, body\\: array\\}, array given\\.$#"
+			count: 4
+			path: src/Vcs/PullHost.php
+
+		-
+			message: "#^Variable \\$http_response_header on left side of \\?\\? always exists and is not nullable\\.$#"
+			count: 1
+			path: src/Vcs/PullHost.php
+
+		-
+			message: "#^Parameter \\#2 \\$callback of function array_filter expects \\(callable\\(string\\)\\: bool\\)\\|null, 'strlen' given\\.$#"
+			count: 1
+			path: src/Vcs/RemoteRepo.php

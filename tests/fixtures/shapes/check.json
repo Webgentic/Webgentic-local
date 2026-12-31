@@ -1,0 +1,44 @@
+[
+    {
+        "path": "rooms.php",
+        "kind": "php",
+        "status": "failed",
+        "line": 12,
+        "message": "PHP 8.4: Syntax error, unexpected token \"}\"."
+    },
+    {
+        "path": "assets/site.min.css",
+        "kind": "css",
+        "status": "skipped",
+        "line": null,
+        "message": "it looks minified (very long lines), so it was not checked line by line."
+    },
+    {
+        "path": "assets/slider.min.js",
+        "kind": "unread",
+        "status": "caution",
+        "line": 1,
+        "message": "This script has a very long line, as minified scripts do. The security rules do not read those, so publish it only if you know where it came from."
+    },
+    {
+        "path": "",
+        "kind": "size",
+        "status": "caution",
+        "line": null,
+        "message": "This change touches 24 files."
+    },
+    {
+        "path": "contact.php",
+        "kind": "security",
+        "status": "passed",
+        "line": null,
+        "message": "The security rules found nothing."
+    },
+    {
+        "path": "contact.php",
+        "kind": "secrets",
+        "status": "passed",
+        "line": null,
+        "message": "No password or key in it."
+    }
+]
