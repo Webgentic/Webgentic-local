@@ -6,8 +6,9 @@
 php tests/run.php
 ```
 
-The suite runs on PHP 8.3 or newer (and still on 8.2) with `pdo_sqlite` and `mbstring`. It needs no network, no Claude
-account and no Composer install. If it does not pass on a fresh clone, please report that first.
+The suite runs on PHP 8.3 or newer (and still on 8.2) with `pdo_sqlite`, `mbstring`, `dom` and `zip`. It needs no
+network, no Claude account, no Claude Code and no Composer install. A few tests run the browser's code with Node.js
+and are skipped where it is not installed. If it does not pass on a fresh clone, please report that first.
 
 `.github/workflows/tests.yml` runs the same checks on every push and pull request, on PHP 8.3, 8.4
 and 8.5, and on 8.2 for a server that has not moved yet: the tests, `php resources/join.php --check`, `composer lint` and `composer analyse`.

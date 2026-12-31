@@ -26,38 +26,8 @@ use Webgentic\Local\Tests\Harness;
  */
 
 return static function (Harness $h): void {
-    /**
-     * A stand-in for `claude`: answers --help and --version, otherwise sleeps $seconds and
-     * prints a plan. It is a wrapper script around the PHP fixture because agent.claude_binary
-     * names one executable, and the CLI flags must reach the fixture, not php.
-     */
-    $fakeClaude = static function (Harness $h, int $seconds, string $dumpDir = ''): string {
-        $dir = $h->tempDir('fake-claude');
-        $fixture = $dir . '/slow-echo.php';
-        copy(__DIR__ . '/../fixtures/slow-echo.php', $fixture);
-
-        // A folder to write the prompt and the arguments into, for a test that wants to read them.
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $wrapper = $dir . '/fake-claude.bat';
-            file_put_contents(
-                $wrapper,
-                "@echo off\r\nset WGL_TEST_SLEEP_SECONDS=" . $seconds . "\r\n"
-                . ($dumpDir !== '' ? 'set WGL_TEST_DUMP_DIR=' . $dumpDir . "\r\n" : '')
-                . '"' . PHP_BINARY . '" "' . $fixture . "\" %*\r\n"
-            );
-        } else {
-            $wrapper = $dir . '/fake-claude';
-            file_put_contents(
-                $wrapper,
-                "#!/bin/sh\nexport WGL_TEST_SLEEP_SECONDS=" . $seconds . "\n"
-                . ($dumpDir !== '' ? 'export WGL_TEST_DUMP_DIR=' . escapeshellarg($dumpDir) . "\n" : '')
-                . 'exec ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixture) . " \"\$@\"\n"
-            );
-            chmod($wrapper, 0755);
-        }
-
-        return $wrapper;
-    };
+    // The stand-in for `claude` every test of real turns uses (see Harness::fakeClaude).
+    $fakeClaude = static fn (Harness $h, int $seconds, string $dumpDir = ''): string => $h->fakeClaude($seconds, $dumpDir);
 
     /**
      * Write a rules file for the guard and return a function that runs one tool call through

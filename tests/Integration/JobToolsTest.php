@@ -17,8 +17,12 @@ require_once dirname(__DIR__) . '/FeatureFixture.php';
 return static function (Harness $h): void {
     $steps = ['Add the page', 'Link to it from the menu', 'Make the headings larger'];
 
-    $setUp = static function (Harness $h) use ($steps): array {
-        $f = FeatureFixture::make($h);
+    // A turn is refused before anything else when Claude Code is not installed, so a test that wants a later
+    // answer names the stand-in: the computer that runs the suite may have no Claude Code.
+    $installed = static fn (Harness $h): array => ['agent' => ['claude_binary' => $h->fakeClaude()]];
+
+    $setUp = static function (Harness $h, array $overrides = []) use ($steps): array {
+        $f = FeatureFixture::make($h, $overrides);
         $conversation = (int) $f['client']->call('conversation.create', $f['owner']['auth'] + ['title' => 'work'])['id'];
         $job = $f['client']->call('job.start', $f['owner']['auth'] + [
             'conversation_id' => $conversation, 'title' => 'Summer', 'request' => 'Get the site ready for summer.', 'steps' => $steps,
@@ -692,8 +696,8 @@ return static function (Harness $h): void {
         $h->assertSame(['live', 'review'], $states($jobOf($f, $conversation)));
     });
 
-    $h->run('WHO PAYS: NO REQUEST STARTS IN ANOTHER PERSON\'S CONVERSATION, OR FOR A STEP OR A DRAFT OF ONE; NOT FOR THE OWNER, NOT AFTER A DRAFT WAS HANDED OVER', function (Harness $h) use ($steps): void {
-        $f = FeatureFixture::make($h);
+    $h->run('WHO PAYS: NO REQUEST STARTS IN ANOTHER PERSON\'S CONVERSATION, OR FOR A STEP OR A DRAFT OF ONE; NOT FOR THE OWNER, NOT AFTER A DRAFT WAS HANDED OVER', function (Harness $h) use ($steps, $installed): void {
+        $f = FeatureFixture::make($h, $installed($h));
         $home = $f['app']->config()->requireString('data_dir') . '/claude-home/.claude';
         is_dir($home) || mkdir($home, 0700, true);
         file_put_contents($home . '/.credentials.json', '{}');
@@ -807,8 +811,8 @@ return static function (Harness $h): void {
         $h->assertSame([0, 1], array_column($jobOf($f, $conversation)['steps'], 'after'));
     });
 
-    $h->run('DRAFTS: TWO TABS THAT ASK IN ONE MOMENT DO NOT BOTH MAKE THE STEP', function (Harness $h) use ($setUp): void {
-        [$f, $conversation, $job] = $setUp($h);
+    $h->run('DRAFTS: TWO TABS THAT ASK IN ONE MOMENT DO NOT BOTH MAKE THE STEP', function (Harness $h) use ($setUp, $installed): void {
+        [$f, $conversation, $job] = $setUp($h, $installed($h));
         $home = $f['app']->config()->requireString('data_dir') . '/claude-home/.claude';
         is_dir($home) || mkdir($home, 0700, true);
         file_put_contents($home . '/.credentials.json', '{}');

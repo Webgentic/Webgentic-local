@@ -244,6 +244,46 @@ final class Harness
         return ['app' => $app, 'site' => $site, 'data' => $data, 'clock' => $clock];
     }
 
+    /**
+     * A stand-in for `claude`: answers --help and --version, otherwise sleeps $seconds and
+     * prints a plan. It is a wrapper script around the PHP fixture because agent.claude_binary
+     * names one executable, and the CLI flags must reach the fixture, not php.
+     *
+     * A test that needs "Claude Code is installed" names this one in agent.claude_binary: the suite
+     * must pass on a computer that has no Claude Code at all.
+     *
+     * @param int    $seconds How long it waits before it answers a request.
+     * @param string $dumpDir A folder to write the prompt and the arguments into, for a test that reads them.
+     * @return string The path of the program.
+     */
+    public function fakeClaude(int $seconds = 0, string $dumpDir = ''): string
+    {
+        $dir = $this->tempDir('fake-claude');
+        $fixture = $dir . '/slow-echo.php';
+        copy(__DIR__ . '/fixtures/slow-echo.php', $fixture);
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $wrapper = $dir . '/fake-claude.bat';
+            file_put_contents(
+                $wrapper,
+                "@echo off\r\nset WGL_TEST_SLEEP_SECONDS=" . $seconds . "\r\n"
+                . ($dumpDir !== '' ? 'set WGL_TEST_DUMP_DIR=' . $dumpDir . "\r\n" : '')
+                . '"' . PHP_BINARY . '" "' . $fixture . "\" %*\r\n"
+            );
+        } else {
+            $wrapper = $dir . '/fake-claude';
+            file_put_contents(
+                $wrapper,
+                "#!/bin/sh\nexport WGL_TEST_SLEEP_SECONDS=" . $seconds . "\n"
+                . ($dumpDir !== '' ? 'export WGL_TEST_DUMP_DIR=' . escapeshellarg($dumpDir) . "\n" : '')
+                . 'exec ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fixture) . " \"\$@\"\n"
+            );
+            chmod($wrapper, 0755);
+        }
+
+        return $wrapper;
+    }
+
     /** Write a file inside a fixture site, creating directories as needed. */
     public function writeFile(string $path, string $content): void
     {

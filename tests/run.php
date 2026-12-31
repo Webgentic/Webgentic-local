@@ -16,6 +16,11 @@ declare(strict_types=1);
  */
 
 require dirname(__DIR__) . '/src/autoload.php';
+
+// What a test makes by hand (a `git add`, a file) is made as an install makes it, whatever the shell says:
+// a person's own account on Ubuntu starts with umask 002, and the product refuses a history others may write.
+umask(0022);
+
 require __DIR__ . '/AssertionFailed.php';
 require __DIR__ . '/FrozenClock.php';
 require __DIR__ . '/Harness.php';

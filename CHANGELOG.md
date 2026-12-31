@@ -6,6 +6,12 @@ Newest first. This project follows [Semantic Versioning](https://semver.org/) an
 A release that fixes a security problem has `[SECURITY]` on its heading line.
 `php bin/wgl check-updates` looks for that marker.
 
+## [Unreleased]
+
+### For developers
+
+- The tests pass on a computer that has no Claude Code and no Node.js, and for a person whose umask is 002.
+
 ## [0.4.0] - 2026-12-31
 
 The first public release.

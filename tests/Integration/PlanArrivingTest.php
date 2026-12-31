@@ -29,7 +29,14 @@ return static function (Harness $h): void {
             console.log(JSON.stringify({seen: seen, ordinary: readable(' . json_encode($ordinary) . ')}));';
         $file = $h->tempDir('arriving') . '/readable.js';
         file_put_contents($file, $script);
+
+        // No Node.js on this computer: the browser's own code cannot be run here. With Node.js, it must start.
+        if (\Webgentic\Local\Agent\ClaudeCheck::resolve('node', (string) getenv('PATH')) === null) {
+            return;
+        }
+
         $process = proc_open(['node', $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $h->assertTrue(is_resource($process), 'Node.js is here and could not be started.');
         $out = (string) stream_get_contents($pipes[1]);
         $err = (string) stream_get_contents($pipes[2]);
         $h->assertSame(0, proc_close($process), $err);
