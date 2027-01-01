@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Webgentic\Local\Bridge;
 
+use Webgentic\Local\Change\AddedCode;
 use Webgentic\Local\Agent\Sandbox;
 use Webgentic\Local\Change\Differ;
 use Webgentic\Local\Change\UnsafeStageException;
@@ -250,11 +251,13 @@ trait ProofTools
         $url = $this->proofPage($change);
         $this->proofStep($id, 'look');
         $shots = $live ? $this->proofLive($id, $change, $url, $folder) : $this->proofDraft($id, $change, $diff['files'], $url, $folder);
+        // With or without a picture: code that a visitor's page carries can be seen by reading it.
+        $added = $live ? $this->proofCode($change, $url, fn () => $this->proofStep($id, 'look')) : null;
         $this->proofStep($id, 'read');
         $told = 0;
         $outcome = $this->askReader(
             'proof-' . $id,
-            $this->proofPrompt($change, $live, $folder, $shots, $diff),
+            $this->proofPrompt($change, $live, $folder, $shots, $diff, $added === null ? '' : self::proofCodeSaid($added)),
             $folder,
             // Whatever it does shows that it is alive, long thinking too; and a draft made again needs this one no more.
             function (array $event) use ($id, &$told): void {
@@ -269,15 +272,32 @@ trait ProofTools
         );
         $said = SkillReport::find($outcome['text']) ?? throw new UserFacingException('The second reader gave no answer that could be used.');
 
-        return self::proofResult($said, $shots, $live, $diff['cut']) + ['url' => $url, 'path' => Audit::path($url)];
+        if ($shots['why'] !== '') {
+            $this->logger->info('A second look was made without a picture', ['change' => (int) $change['id'], 'why' => $shots['why']]);
+        }
+
+        return self::proofResult($said, $shots, $live, $diff['cut'], $added) + ['url' => $url, 'path' => Audit::path($url)];
     }
 
     /** The page the change is about: where it was asked, the page whose words it changes, or the home page. @param array<string, mixed> $change */
     private function proofPage(array $change): string
     {
-        foreach ($this->contentRowsOf((int) $change['id']) as $row) {
+        $rows = $this->contentRowsOf((int) $change['id']);
+
+        foreach ($rows as $row) {
             // A page that is still a draft has an address only its editor may open.
             if (trim((string) $row['url']) !== '' && (string) $row['made'] === '' && !str_contains((string) $row['url'], '?')) {
+                try {
+                    return $this->seoAddress((string) $row['url']);
+                } catch (UserFacingException) {
+                    break;
+                }
+            }
+        }
+
+        // A new page that is live now: it is what a visitor was given.
+        foreach ($rows as $row) {
+            if ($change['status'] === 'applied' && $row['made'] === 'publish' && preg_match('#^https?://#i', (string) $row['url']) === 1) {
                 try {
                     return $this->seoAddress((string) $row['url']);
                 } catch (UserFacingException) {
@@ -351,14 +371,143 @@ trait ProofTools
             // Only page content was changed: that is below.
         }
 
+        // First, so that a long page never pushes it past where the reading stops.
+        $text = $this->proofAdded($change) . $text;
+
         foreach ($this->contentRowsOf($changeId) as $row) {
-            $text .= 'Page content: ' . $row['label'] . ' (' . $row['ref'] . ")\n--- before\n" . $row['before_value'] . "\n+++ after\n" . $row['after_value'] . "\n\n";
+            [$was, $is] = $this->wordsPair((string) $row['ref'], (string) $row['before_value'], (string) $row['after_value']);
+            $text .= 'Page content: ' . $row['label'] . ' (' . $row['ref'] . ")\n--- before\n" . $was . "\n+++ after\n" . $is . "\n\n";
         }
 
         $cut = strlen($text) > self::PROOF_DIFF_MAX;
         file_put_contents($folder . '/difference.diff', mb_strcut($text, 0, self::PROOF_DIFF_MAX));
 
         return ['files' => $files, 'cut' => $cut];
+    }
+
+    /**
+     * What Publish does with what is new, which no before and after of words can say: a new page
+     * goes live or stays a draft, a picture enters the library. Once live, each new page is asked
+     * for as a visitor asks for it, and the home page's menus are read for a link to it.
+     *
+     * @param array<string, mixed> $change
+     */
+    private function proofAdded(array $change): string
+    {
+        $cms = $this->adapter->label();
+        $live = $change['status'] === 'applied';
+        $lines = [];
+        $home = null;
+
+        foreach ($this->contentRowsOf((int) $change['id']) as $row) {
+            $made = (string) $row['made'];
+
+            if ($made !== 'publish' && $made !== 'keep') {
+                continue;
+            }
+
+            $title = trim(strtok((string) $row['after_value'], "\n") ?: '');
+            $line = 'New ' . explode('/', (string) $row['ref'])[0] . ' "' . $title . '": ';
+
+            if ($made === 'keep') {
+                $lines[] = $line . ($live ? 'saved as a draft in ' : 'Publish saves it as a draft in ') . $cms . '. No visitor can see it, and it is on no live page.';
+
+                continue;
+            }
+
+            if (!$live) {
+                $lines[] = $line . 'a draft now; Publish makes it live. What ' . $cms . ' then does by itself, such as a menu that shows every page, is no edit and is not in this difference.';
+
+                continue;
+            }
+
+            $url = (string) $row['url'];
+            $reader = new SiteReader($this->seoSite(), $this->seoTransport);
+            $answers = $reader->owns($url) ? $reader->get($url)['status'] : 0;
+            $home ??= $reader->get($this->seoAddress('/'));
+            $link = $home['status'] === 200 ? self::linkTo((string) $home['body'], $url) : null;
+            $lines[] = $line . 'Publish made it live at ' . $url . '. Asked for as a visitor asks, '
+                . ($answers === 0 ? 'it could not be read' : 'it answers ' . $answers) . ', and ' . match (true) {
+                    $link === null => 'the home page could not be read, so its menus are not known.',
+                    $link['menu'] => 'a menu on the home page links to it, with the words "' . $link['words'] . '". A menu that shows every page lists a new one by itself, so no menu edit is in this difference.',
+                    $link['words'] !== null => 'the home page links to it outside any menu, with the words "' . $link['words'] . '".',
+                    default => 'the home page has no link to it, in a menu or elsewhere.',
+                };
+        }
+
+        foreach ($this->db->select("SELECT url FROM change_media WHERE change_id = ? AND kept <> 'gone' ORDER BY id", [(int) $change['id']]) as $row) {
+            $lines[] = 'New picture in the ' . $cms . ' library with this change: ' . $row['url'];
+        }
+
+        return $lines === [] ? '' : "What is new with this change:\n- " . implode("\n- ", $lines) . "\n\n";
+    }
+
+    /**
+     * The first link on a page to an address, one inside a <nav> before any other. One pass over
+     * the page: a pattern over unclosed tags takes time that grows with the square of its size.
+     *
+     * @return array{menu: bool, words: ?string} words is null when the page has no link to it
+     */
+    private static function linkTo(string $html, string $url): array
+    {
+        $place = static function (string $address): string {
+            $parts = parse_url($address) ?: [];
+
+            return rtrim((string) ($parts['path'] ?? ''), '/') . '?' . ($parts['query'] ?? '');
+        };
+        $wanted = $place($url);
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        $found = ['menu' => false, 'words' => null];
+        $navs = 0;
+
+        for ($at = strpos($html, '<'); $at !== false; $at = strpos($html, '<', $at + 1)) {
+            $start = strtolower(substr($html, $at, 5));
+
+            if (str_starts_with($start, '<nav') || $start === '</nav') {
+                $navs = max(0, $navs + ($start === '</nav' ? -1 : 1));
+
+                continue;
+            }
+
+            if (!str_starts_with($start, '<a') || !ctype_space($start[2] ?? '')) {
+                continue;
+            }
+
+            // Looked for close by only: a tag that never closes must not be searched to the page's end each time.
+            $end = strpos(substr($html, $at, 2000), '>');
+
+            if ($end === false) {
+                continue;
+            }
+
+            $end += $at;
+
+            if (preg_match('/\shref\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i', substr($html, $at, $end - $at + 1), $href) !== 1) {
+                continue;
+            }
+
+            $to = html_entity_decode($href[1] ?: ($href[2] ?? '') ?: ($href[3] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            $toHost = (string) parse_url($to, PHP_URL_HOST);
+
+            if (($toHost !== '' && strcasecmp($toHost, $host) !== 0) || $place($to) !== $wanted) {
+                continue;
+            }
+
+            $words = mb_strcut(trim((string) preg_replace('/\s+/', ' ', strip_tags(substr($html, $end + 1, 400)))), 0, 80);
+            $close = stripos(substr($html, $end + 1, 400), '</a');
+
+            if ($close !== false) {
+                $words = mb_strcut(trim((string) preg_replace('/\s+/', ' ', strip_tags(substr($html, $end + 1, $close)))), 0, 80);
+            }
+
+            if ($navs > 0) {
+                return ['menu' => true, 'words' => $words];
+            }
+
+            $found['words'] ??= $words;
+        }
+
+        return $found;
     }
 
     /**
@@ -521,11 +670,149 @@ trait ProofTools
     }
 
     /**
+     * The elements a published change added to pages, looked for in the pages a visitor gets: the
+     * page the change is about first, then the others.
+     *
+     * @param array<string, mixed> $change
+     * @param \Closure(): void $alive
+     * @return array{found: int, part: int, read: int, unread: int, more: int, here: bool, looked: bool, unreadable: bool, alone: bool}|null
+     *         null when the change adds no such element
+     */
+    private function proofCode(array $change, string $url, \Closure $alive): ?array
+    {
+        $commit = (string) ($change['commit_hash'] ?? '');
+        $files = [];
+        $beside = false;
+
+        if (preg_match('/^[0-9a-f]{40}$/D', $commit) === 1) {
+            foreach ($this->db->select('SELECT path FROM change_files WHERE change_id = ?', [(int) $change['id']]) as $row) {
+                $path = (string) $row['path'];
+
+                if (self::isContentPath($path)) {
+                    continue;
+                }
+
+                try {
+                    $files[] = ['path' => $path, 'before' => $this->git->fileAt($commit . '~1', $path), 'after' => $this->git->fileAt($commit, $path)];
+                } catch (\RuntimeException) {
+                    $beside = true;
+                }
+            }
+        }
+
+        foreach ($this->contentRowsOf((int) $change['id']) as $row) {
+            $files[] = ['path' => 'content.html', 'before' => (string) $row['before_value'], 'after' => (string) $row['after_value']];
+            $beside = true;
+        }
+
+        $code = AddedCode::of($files);
+
+        if ($code['elements'] === [] && !$code['unreadable']) {
+            return null;
+        }
+
+        $beside = $beside || $this->db->selectOne('SELECT 1 FROM change_media WHERE change_id = ?', [(int) $change['id']]) !== null;
+        $out = [
+            'found' => 0, 'part' => 0, 'read' => 0, 'unread' => 0, 'more' => 0, 'here' => false,
+            'looked' => $code['elements'] !== [], 'unreadable' => $code['unreadable'], 'alone' => $code['alone'] && !$beside,
+        ];
+
+        if (!$out['looked']) {
+            return $out;
+        }
+
+        $reader = new SiteReader($this->seoSite(), $this->seoTransport);
+        $pages = [$url, $this->seoSite() . '/'];
+
+        try {
+            $listed = array_column($this->contentBridge()?->things()['items'] ?? [], 'url');
+        } catch (\RuntimeException) {
+            $listed = [];
+        }
+
+        if ($listed === []) {
+            $listed = $this->pageLinks((string) $reader->get($this->seoSite() . '/')['body'], $reader);
+        }
+
+        $pages = array_values(array_unique(array_filter([...$pages, ...$listed], $reader->owns(...))));
+        $until = time() + 60;
+
+        foreach ($pages as $i => $address) {
+            // The rest are not tried, which is not the same as not readable.
+            if ($i >= 60 || time() >= $until) {
+                $out['more'] = count($pages) - $i;
+
+                break;
+            }
+
+            $page = $reader->get($address);
+            $alive();
+
+            if ($page['status'] !== 200 || $page['left']) {
+                $out['unread']++;
+
+                continue;
+            }
+
+            $out['read']++;
+            $there = AddedCode::elements((string) $page['body']);
+            $has = count(array_filter($code['elements'], static fn (array $element): bool => AddedCode::on($element, $there)));
+
+            if ($has === count($code['elements'])) {
+                $out['found']++;
+                $out['here'] = $out['here'] || $address === $url;
+            } elseif ($has > 0) {
+                $out['part']++;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * What reading the pages showed, in words that say no more than that.
+     *
+     * @param array{found: int, part: int, read: int, unread: int, more: int, here: bool, looked: bool, unreadable: bool, alone: bool} $added
+     */
+    private static function proofCodeSaid(array $added): string
+    {
+        if (!$added['looked']) {
+            return 'The added code could not be checked: it cannot be read whole from the change.';
+        }
+
+        if ($added['read'] === 0) {
+            return 'The added code could not be checked: no page could be read.';
+        }
+
+        $read = $added['read'] === 1 ? 'the 1 page read' : $added['read'] . ' pages read';
+        $all = $added['read'] === 1 ? '' : 'all ';
+        $said = match (true) {
+            $added['found'] === $added['read'] => 'The added code was found on ' . $all . $read . '.',
+            $added['found'] === 0 && $added['part'] === 0 => 'The added code was not found on ' . ($added['read'] === 1 ? '' : 'any of the ') . $read . '.',
+            default => 'The added code was found on ' . $added['found'] . ' of ' . $read . '.',
+        };
+
+        if ($added['part'] > 0) {
+            $said .= ' ' . $added['part'] . ($added['part'] === 1 ? ' page had' : ' pages had') . ' only part of it.';
+        }
+
+        if ($added['unread'] > 0) {
+            $said .= ' ' . $added['unread'] . ($added['unread'] === 1 ? ' page' : ' pages') . ' could not be read.';
+        }
+
+        if ($added['more'] > 0) {
+            $said .= ' ' . $added['more'] . ($added['more'] === 1 ? ' more page was' : ' more pages were') . ' not looked at.';
+        }
+
+        return $said . ($added['unreadable'] ? ' Some of the added code could not be checked.' : '');
+    }
+
+    /**
      * @param array<string, mixed> $change
      * @param array{before: list<array<string, mixed>>, after: list<array<string, mixed>>, why: string} $shots
      * @param array{files: list<\Webgentic\Local\Change\FileDiff>, cut: bool} $diff
      */
-    private function proofPrompt(array $change, bool $live, string $folder, array $shots, array $diff): string
+    private function proofPrompt(array $change, bool $live, string $folder, array $shots, array $diff, string $code = ''): string
     {
         $quoted = static fn (string $text): string => str_replace(['<<<', '>>>'], ['< < <', '> > >'], trim($text));
         $asked = $quoted($this->proofAsked($change));
@@ -537,11 +824,17 @@ trait ProofTools
             }
         }
 
-        $gap = $shots['why'] === '' ? '' : 'There is no picture of the page after the change: ' . $shots['why'] . " Then judge it from the difference and the code, and say \"unsure\" where only a picture could tell.\n";
+        $gap = $shots['why'] === '' ? '' : "There is no picture of the page after the change. Then judge it from the difference and the code, and say \"unsure\" where only a picture could tell.\n";
+        $gap .= $code === '' ? '' : "The server itself has asked the website for its pages and read them. What that showed, which you do not repeat or contradict: {$code}\n";
         $files = implode("\n", $list);
         $what = $live
             ? 'It has just been published. Look at the live page: is what was asked for really there, for a visitor?'
             : 'It is a draft: nothing of it is live. The owner will decide on it in the next minutes, partly by what you say.';
+        if ($live && ($this->draftsSaid((int) $change['id'])['only'] ?? false)) {
+            $what = 'The owner has pressed Publish. All it made are drafts, as the card said it would: no visitor sees them, so the live page is '
+                . 'expected to look as before. Judge the words of the drafts in the difference. If the owner asked for visitors to see them, say that this was not done.';
+        }
+
         $style = self::OWN_SENTENCES;
         $cms = $this->adapter->label();
         $root = $this->config->requireString('site_app_root');
@@ -634,9 +927,10 @@ trait ProofTools
      * @param array<string, mixed> $said
      * @param array{before: list<array<string, mixed>>, after: list<array<string, mixed>>, why: string} $shots
      * @param bool $cut the change was too long to be read whole
+     * @param array{found: int, part: int, read: int, unread: int, more: int, here: bool, looked: bool, unreadable: bool, alone: bool}|null $added what reading the pages showed
      * @return array<string, mixed>
      */
-    private static function proofResult(array $said, array $shots, bool $live, bool $cut = false): array
+    private static function proofResult(array $said, array $shots, bool $live, bool $cut = false, ?array $added = null): array
     {
         $one = static fn (mixed $value, array $allowed): string => in_array($value = strtolower(trim(is_string($value) ? $value : '')), $allowed, true) ? $value : 'unsure';
         $points = [];
@@ -669,6 +963,16 @@ trait ProofTools
         $delivered = $cut && $delivered === 'yes' ? 'unsure' : $delivered;
         $safe = $cut && $safe === 'ok' ? 'unsure' : $safe;
         $safe = in_array('security', $kinds, true) ? 'problem' : $safe;
+        $pictured = array_filter($shots['after'], static fn (array $page): bool => $page['pictures'] !== []) !== [];
+        $everywhere = false;
+
+        if ($added !== null) {
+            $everywhere = $added['read'] > 0 && $added['found'] === $added['read'] && !$added['unreadable'] && !$cut;
+            // Seen on every page is delivered only when these elements are all the change does.
+            $delivered = $everywhere && $added['here'] && $added['alone'] && $delivered === 'unsure' && !in_array('missing', $kinds, true) ? 'yes' : $delivered;
+            $delivered = !($everywhere && $added['here']) && $delivered === 'yes' ? 'unsure' : $delivered;
+        }
+
         $serious = array_filter($points, static fn (array $p): bool => $p['severity'] !== 'low') !== [];
         // The live page itself, whatever was said of it: a page that does not open is not delivered.
         $down = $live ? array_values(array_filter($shots['after'], static fn (array $page): bool => (int) ($page['facts']['status'] ?? 200) >= 400 || (!$page['ok'] && $page['pictures'] === []))) : [];
@@ -686,11 +990,18 @@ trait ProofTools
                 default => 'good',
             },
             'delivered' => $delivered, 'looks' => $looks, 'safe' => $safe,
-            'line' => SkillReport::words($said['line'] ?? '', 180),
+            // Of what is on the live pages, only what was read here is said.
+            'line' => $added === null ? SkillReport::words($said['line'] ?? '', 180) : self::proofCodeSaid($added),
             'seen' => array_values(array_filter(array_map(static fn (mixed $s): string => SkillReport::words($s, 220), array_slice(is_array($said['seen'] ?? null) ? $said['seen'] : [], 0, 5)))),
             'security' => SkillReport::words($said['security'] ?? '', 260),
             'points' => array_slice($points, 0, 6),
-            'why' => $shots['why'] !== '' ? $shots['why'] : ($cut ? 'This change is too long for the second reader to read whole.' : ''),
+            'code' => $added !== null,
+            'everywhere' => $everywhere,
+            // Open for want of a picture and nothing else.
+            'unseen' => $looks === 'unsure' && !$pictured && !$cut,
+            // Why there is no picture is the server's own matter: it is in the log.
+            'why' => $shots['why'] !== '' ? 'No picture of the page was taken, so how it looks was not looked at.'
+                : ($cut ? 'This change is too long for the second reader to read whole.' : ''),
             'pictures' => array_map(static fn (array $pages): array => array_map(static fn (array $page): array => [
                 'view' => $page['view'], 'name' => $page['pictures'][0] ?? '', 'full' => $page['pictures'][1] ?? '',
             ], array_values(array_filter($pages, static fn (array $page): bool => $page['pictures'] !== []))), ['before' => $shots['before'], 'after' => $shots['after']]),

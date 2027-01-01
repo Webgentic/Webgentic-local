@@ -133,6 +133,15 @@
      */
     // `stays`, when given, is called if the page does not load again after all.
     function afterLiveChange(block, result, kind, stays) {
+        // Only drafts were made: no page reads differently, so there is nothing to load again.
+        if (kind === 'publish' && result.drafts && result.drafts.only) {
+            if (stays) {
+                stays();
+            }
+
+            return;
+        }
+
         // One line, which says what is happening now. It is live already, and Undo is there.
         var checking = el('p', 'reassure live-line', 'Clearing the site cache, so everyone sees it.');
         checking.setAttribute('role', 'status');

@@ -51,11 +51,13 @@
     // wgl:not-undone:end
 
     // What became of the pictures the Publish had added to the media library.
+    // wgl:undone:start
     function takenPictureWords(pictures) {
         var of = pictures || {};
 
         return (of.gone ? (of.gone === 1 ? ' The picture it added is' : ' The pictures it added are') + ' out of the media library too.' : '')
             + (of.stayed === 1 ? ' A page still uses the added picture, so it stays in the media library.' : of.stayed ? ' Pages still use ' + of.stayed + ' of the added pictures, so they stay in the media library.' : '')
+            + (of.held === 1 ? ' The added picture is on what went to the bin, so it stays in the media library.' : of.held ? ' ' + of.held + ' of the added pictures are on what went to the bin, so they stay in the media library.' : '')
             + (of.left ? (of.left === 1 ? ' One added picture' : ' ' + of.left + ' added pictures') + ' could not be taken out of the media library.' : '');
     }
 
@@ -63,12 +65,14 @@
         api('/api/changes/' + changeId + '/revert', { method: 'POST', body: {} })
             .then(function (result) {
                 var count = result.restored.length + result.deleted.length;
-                var pages = Number(result.content) || 0;
+                var pages = Math.max(0, (Number(result.content) || 0) - (result.made_paths || []).length);
                 // Undoing an Undo publishes the change again: say that, not "Undone".
                 var said = (again ? 'Published again. ' : 'Undone. ') + (count ? count + (count === 1 ? ' file' : ' files') : '')
                     + (count && pages ? ' and ' : '') + (pages ? (pages === 1 ? (count ? 'the' : 'The') + ' page content' : pages + ' pieces of page content') : '')
-                    + ' put back' + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                    + (count || pages ? ' put back' + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.' : '')
+                    + (result.made_said ? (count || pages ? ' ' : '') + result.made_said : '')
                     + (result.beside ? ' Later changes there\u00a0stay.' : '') + takenPictureWords(result.pictures);
+                said += (result.kept || []).map(function (one) { return ' ' + one; }).join('');
                 var done = addMessage('agent', said);
                 var block = el('div', 'confirm-block outcome');
                 justPublished = null;
@@ -86,6 +90,8 @@
                 showBack();
             });
     }
+
+    // wgl:undone:end
 
     window.addEventListener('beforeunload', function () {
         if (turnPoll) {

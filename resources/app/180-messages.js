@@ -146,10 +146,10 @@
         // line that begins "ITEMS:" or "YOU:".
         if (isServerPlan(words) || /^\s*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:/.test(words) || /^[ \t]*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:.*\n\s*(?:\*\*)?(?:PLAN|GROUP)(?:\*\*)?[ \t]*:/m.test(words)) {
             words = words.replace(/^[ \t]*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:.*$/gm, '')
-                .replace(/^[ \t]*(?:\*\*)?(?:GROUP|TICKED|EACH|ALL|ITEMS|YOU)(?:\*\*)?[ \t]*:.*$/gm, '')
+                .replace(/^[ \t]*(?:\*\*)?(?:GROUP|TICKED|EACH|ALL|ITEMS|YOU|PLACE)(?:\*\*)?[ \t]*:.*$/gm, '')
                 // A last line that is so far only the start of one of those names.
                 .replace(/\n[ \t]*(?:\*\*)?([A-Z]{1,8})(?:\*\*)?[ \t]*$/, function (line, start) {
-                    return ['PLAN', 'GROUP', 'TICKED', 'EACH', 'ALL', 'ITEMS', 'YOU', 'TITLE', 'OFFER', 'CHANGE', 'CHANGES', 'FILES', 'STEPS', 'CONFIRM']
+                    return ['PLAN', 'GROUP', 'TICKED', 'EACH', 'ALL', 'ITEMS', 'YOU', 'PLACE', 'TITLE', 'OFFER', 'CHANGE', 'CHANGES', 'FILES', 'STEPS', 'CONFIRM']
                         .some(function (name) { return name.indexOf(start) === 0; }) ? '' : line;
                 });
         }

@@ -2578,6 +2578,15 @@
      */
     // `stays`, when given, is called if the page does not load again after all.
     function afterLiveChange(block, result, kind, stays) {
+        // Only drafts were made: no page reads differently, so there is nothing to load again.
+        if (kind === 'publish' && result.drafts && result.drafts.only) {
+            if (stays) {
+                stays();
+            }
+
+            return;
+        }
+
         // One line, which says what is happening now. It is live already, and Undo is there.
         var checking = el('p', 'reassure live-line', 'Clearing the site cache, so everyone sees it.');
         checking.setAttribute('role', 'status');
@@ -5976,6 +5985,15 @@
             + (pages ? (pages === 1 ? 'the page content' : pages + ' pieces of page content') : '') + ' changed';
     }
 
+    // What a Publish did: new pages and posts are named as that, the rest as what changed.
+    function publishedWords(result) {
+        var made = result.made_paths || [];
+        var rest = (result.files || []).filter(function (path) { return made.indexOf(path) < 0; });
+        var changed = changedWords(rest).replace(/^t/, 'T');
+
+        return result.made_said ? result.made_said.replace(/\.$/, '') + (rest.length ? '. ' + changed : '') : changed;
+    }
+
     // What Undo would do to each file, in words, before anyone presses it.
     var UNDO_WORDS = {
         ready: 'can be put back',
@@ -7331,10 +7349,10 @@
         // line that begins "ITEMS:" or "YOU:".
         if (isServerPlan(words) || /^\s*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:/.test(words) || /^[ \t]*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:.*\n\s*(?:\*\*)?(?:PLAN|GROUP)(?:\*\*)?[ \t]*:/m.test(words)) {
             words = words.replace(/^[ \t]*(?:\*\*)?TITLE(?:\*\*)?[ \t]*:.*$/gm, '')
-                .replace(/^[ \t]*(?:\*\*)?(?:GROUP|TICKED|EACH|ALL|ITEMS|YOU)(?:\*\*)?[ \t]*:.*$/gm, '')
+                .replace(/^[ \t]*(?:\*\*)?(?:GROUP|TICKED|EACH|ALL|ITEMS|YOU|PLACE)(?:\*\*)?[ \t]*:.*$/gm, '')
                 // A last line that is so far only the start of one of those names.
                 .replace(/\n[ \t]*(?:\*\*)?([A-Z]{1,8})(?:\*\*)?[ \t]*$/, function (line, start) {
-                    return ['PLAN', 'GROUP', 'TICKED', 'EACH', 'ALL', 'ITEMS', 'YOU', 'TITLE', 'OFFER', 'CHANGE', 'CHANGES', 'FILES', 'STEPS', 'CONFIRM']
+                    return ['PLAN', 'GROUP', 'TICKED', 'EACH', 'ALL', 'ITEMS', 'YOU', 'PLACE', 'TITLE', 'OFFER', 'CHANGE', 'CHANGES', 'FILES', 'STEPS', 'CONFIRM']
                         .some(function (name) { return name.indexOf(start) === 0; }) ? '' : line;
                 });
         }
@@ -8723,7 +8741,8 @@
 
         switch (change.status) {
             case 'applied':
-                say('ok', 'Published.', when(change.decided_at) + '.');
+                // Only what Publish did: the owner may have put a draft live by hand since.
+                say('ok', (change.drafts ? change.drafts.head : 'Published') + '.', when(change.decided_at) + '.');
                 var actions = el('div', 'card-actions');
                 actions.appendChild(button('Undo', '', function (event) {
                     var control = event.currentTarget;
@@ -8893,6 +8912,15 @@
     }
     // wgl:undo-together:end
 
+    // wgl:published-line:start
+    // `drafts` is what the server says of new pages or posts that no visitor can see, or nothing.
+    function publishedLine(title, drafts) {
+        var line = (drafts ? drafts.head : 'Published') + ': ' + title.replace(/[.\s]+$/, '') + '.';
+
+        return drafts ? line + ' ' + drafts.said + ' ' + drafts.note : line;
+    }
+    // wgl:published-line:end
+
     /*
      * After a publish and the reload that shows it: one card for any kind of change (by the AI, a
      * text fix, an edit on the page, a patch), with Undo, the page it is on, and the next waiting
@@ -8930,7 +8958,7 @@
 
         var next = offerNext ? nextWaitingButton(saved.id) : null;
         var over = changeOfJob(saved.id) ? jobDecided() : '';
-        var line = addMessage('agent', 'Published: ' + changeTitleOf(change).replace(/[.\s]+$/, '') + '.' + (over ? ' ' + over : '')
+        var line = addMessage('agent', publishedLine(changeTitleOf(change), change.drafts) + (over ? ' ' + over : '')
             + (next ? ' ' + next.getAttribute('data-waiting-words') : ''));
         var row = el('div', 'card-actions published-card');
         var undo = button('Undo', '', function (event) {
@@ -14242,12 +14270,14 @@
                         endPreviewQuietly(!payload.files && !(result.skipped || []).length);
                         sayDone(approve);
                         resetReview();
-                        planOutcome('Published', 'ok', changeId);
+                        var head = result.drafts ? result.drafts.head : 'Published';
+                        planOutcome(head, 'ok', changeId);
                         justPublished = { id: changeId, title: change.title || '', page: data.page || null };
                         justUndone = '';
                         var left = (result.skipped || []).length;
-                        var done = addMessage('agent', 'Published' + (change.title ? ': ' + change.title : '') + '. '
-                            + changedWords(result.files).replace(/^t/, 'T') + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                        var done = addMessage('agent', head + (change.title ? ': ' + change.title : '') + '. '
+                            + publishedWords(result) + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                            + (result.drafts ? ' ' + result.drafts.note : '')
                             + (left ? ' ' + left + (left === 1 ? ' edit was' : ' edits were') + ' left out; ' + (left === 1 ? 'that file is' : 'those files are') + ' unchanged.' : '')
                             + (result.trial_until ? ' On trial: it undoes itself at ' + new Date(result.trial_until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                                 + ' unless you press Keep it in History.' : ''));
@@ -16049,7 +16079,7 @@
 
     // "See the new page": the draft, in the site's own theme, before it is published.
     function newPageButton(page) {
-        var words = reviewNewPages.length === 1 ? 'See the new page' : 'See ' + page.label.replace(/ (page|post), new$/, '');
+        var words = reviewNewPages.length === 1 ? 'See the new page' : 'See ' + page.label.replace(/ (page|post), new( \(.*\))?$/, '');
 
         if (!beside()) {
             var link = el('a', 'btn-secondary', words);
@@ -17860,11 +17890,13 @@
     // wgl:not-undone:end
 
     // What became of the pictures the Publish had added to the media library.
+    // wgl:undone:start
     function takenPictureWords(pictures) {
         var of = pictures || {};
 
         return (of.gone ? (of.gone === 1 ? ' The picture it added is' : ' The pictures it added are') + ' out of the media library too.' : '')
             + (of.stayed === 1 ? ' A page still uses the added picture, so it stays in the media library.' : of.stayed ? ' Pages still use ' + of.stayed + ' of the added pictures, so they stay in the media library.' : '')
+            + (of.held === 1 ? ' The added picture is on what went to the bin, so it stays in the media library.' : of.held ? ' ' + of.held + ' of the added pictures are on what went to the bin, so they stay in the media library.' : '')
             + (of.left ? (of.left === 1 ? ' One added picture' : ' ' + of.left + ' added pictures') + ' could not be taken out of the media library.' : '');
     }
 
@@ -17872,12 +17904,14 @@
         api('/api/changes/' + changeId + '/revert', { method: 'POST', body: {} })
             .then(function (result) {
                 var count = result.restored.length + result.deleted.length;
-                var pages = Number(result.content) || 0;
+                var pages = Math.max(0, (Number(result.content) || 0) - (result.made_paths || []).length);
                 // Undoing an Undo publishes the change again: say that, not "Undone".
                 var said = (again ? 'Published again. ' : 'Undone. ') + (count ? count + (count === 1 ? ' file' : ' files') : '')
                     + (count && pages ? ' and ' : '') + (pages ? (pages === 1 ? (count ? 'the' : 'The') + ' page content' : pages + ' pieces of page content') : '')
-                    + ' put back' + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                    + (count || pages ? ' put back' + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.' : '')
+                    + (result.made_said ? (count || pages ? ' ' : '') + result.made_said : '')
                     + (result.beside ? ' Later changes there\u00a0stay.' : '') + takenPictureWords(result.pictures);
+                said += (result.kept || []).map(function (one) { return ' ' + one; }).join('');
                 var done = addMessage('agent', said);
                 var block = el('div', 'confirm-block outcome');
                 justPublished = null;
@@ -17895,6 +17929,8 @@
                 showBack();
             });
     }
+
+    // wgl:undone:end
 
     window.addEventListener('beforeunload', function () {
         if (turnPoll) {

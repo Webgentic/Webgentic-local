@@ -1015,12 +1015,14 @@
                         endPreviewQuietly(!payload.files && !(result.skipped || []).length);
                         sayDone(approve);
                         resetReview();
-                        planOutcome('Published', 'ok', changeId);
+                        var head = result.drafts ? result.drafts.head : 'Published';
+                        planOutcome(head, 'ok', changeId);
                         justPublished = { id: changeId, title: change.title || '', page: data.page || null };
                         justUndone = '';
                         var left = (result.skipped || []).length;
-                        var done = addMessage('agent', 'Published' + (change.title ? ': ' + change.title : '') + '. '
-                            + changedWords(result.files).replace(/^t/, 'T') + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                        var done = addMessage('agent', head + (change.title ? ': ' + change.title : '') + '. '
+                            + publishedWords(result) + (result.commit && viewLevel() === 'detailed' ? ', saved as ' + String(result.commit).slice(0, 8) : '') + '.'
+                            + (result.drafts ? ' ' + result.drafts.note : '')
                             + (left ? ' ' + left + (left === 1 ? ' edit was' : ' edits were') + ' left out; ' + (left === 1 ? 'that file is' : 'those files are') + ' unchanged.' : '')
                             + (result.trial_until ? ' On trial: it undoes itself at ' + new Date(result.trial_until * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                                 + ' unless you press Keep it in History.' : ''));

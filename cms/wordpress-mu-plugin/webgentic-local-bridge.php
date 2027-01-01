@@ -613,6 +613,7 @@ function wgl_bridge_preview_pages(string $folder, array $pages): void
 
     // Copies, and nothing added to the object cache: visitors may be served from it.
     wp_suspend_cache_addition(true);
+    wgl_bridge_preview_menus($folder, $pages);
     add_filter('the_posts', static function ($posts) use ($waits, $show) {
         foreach (is_array($posts) ? $posts : [] as $index => $post) {
             if ($waits($post)) {
@@ -634,6 +635,44 @@ function wgl_bridge_preview_pages(string $folder, array $pages): void
 
         return $excerpt;
     }, 1, 2);
+}
+
+/**
+ * Show a waiting menu in a preview. A navigation block reads its menu by number, past the query
+ * filters, so the block is given the waiting entries as its own.
+ *
+ * @param list<int> $pages
+ */
+function wgl_bridge_preview_menus(string $folder, array $pages): void
+{
+    add_filter('render_block_data', static function ($block) use ($folder, $pages) {
+        if (!is_array($block) || ($block['blockName'] ?? '') !== 'core/navigation') {
+            return $block;
+        }
+
+        $id = (int) ($block['attrs']['ref'] ?? 0);
+
+        if ($id === 0 && ($block['innerBlocks'] ?? []) === []) {
+            $newest = get_posts(['post_type' => ['wp_navigation'], 'post_status' => ['publish'], 'numberposts' => 1,
+                'orderby' => 'date', 'order' => 'DESC', 'suppress_filters' => true]);
+            $id = isset($newest[0]) ? (int) $newest[0]->ID : 0;
+        }
+
+        $file = $folder . '/page-' . $id . '.json';
+        $fields = in_array($id, $pages, true) && is_file($file) && !is_link($file)
+            ? json_decode((string) file_get_contents($file, false, null, 0, 6000000), true) : null;
+
+        if (!is_array($fields) || !is_string($fields['content'] ?? null)) {
+            return $block;
+        }
+
+        $inner = parse_blocks($fields['content']);
+        unset($block['attrs']['ref']);
+        $block['innerBlocks'] = $inner;
+        $block['innerContent'] = array_fill(0, count($inner), null);
+
+        return $block;
+    });
 }
 
 /* ---------------------------------------------------------------------------------------
@@ -667,6 +706,7 @@ function wgl_bridge_preview_pages(string $folder, array $pages): void
  *   status   (write to "page/12/status") that draft to published and back, and nothing else:
  *            only a page Webgentic made, and only while it still holds the reviewed words.
  *   discard  the draft to the bin, when the change that made it is rejected.
+ *   remove   on Undo, the draft to the bin while no person has worked on it. Never for good.
  *   pages    the published pages and posts, so the AI can read them. No drafts, no other kinds.
  *   media    a picture (JPEG, PNG, WebP or GIF) into the media library, and out again while no
  *            page uses it. Only a picture Webgentic added can be taken out. Until its change is
@@ -1530,7 +1570,7 @@ function wgl_bridge_site_path(string $file, bool $folder = false): string
  */
 function wgl_bridge_content_post(string $ref): ?array
 {
-    if (!preg_match('#^([a-z_]{1,30})/([1-9][0-9]{0,18})/(content|title|excerpt|status|search_title|search_description|category|picture|alt)$#D', $ref, $m)) {
+    if (!preg_match('#^([a-z_]{1,30})/([1-9][0-9]{0,18})/(content|title|excerpt|status|search_title|search_description|category|picture|alt|weight)$#D', $ref, $m)) {
         return null;
     }
 
@@ -1542,11 +1582,11 @@ function wgl_bridge_content_post(string $ref): ?array
         return null;
     }
 
-    // A picture's description is the one thing of a media file that may be read or written.
-    if ($m[1] === 'attachment' || $m[3] === 'alt') {
-        $picture = $m[1] === 'attachment' && $m[3] === 'alt' ? get_post((int) $m[2]) : null;
+    // A picture's description and its weight are the two things of a media file that may be read or written.
+    if ($m[1] === 'attachment' || $m[3] === 'alt' || $m[3] === 'weight') {
+        $picture = $m[1] === 'attachment' && in_array($m[3], ['alt', 'weight'], true) ? get_post((int) $m[2]) : null;
 
-        return $picture && wgl_bridge_picture_public($picture) ? [$picture, 'alt'] : null;
+        return $picture && wgl_bridge_picture_public($picture) ? [$picture, $m[3]] : null;
     }
 
     if ($m[1] === 'product' && !function_exists('wc_get_product')) {
@@ -1559,7 +1599,7 @@ function wgl_bridge_content_post(string $ref): ?array
         return null;
     }
 
-    if ($m[3] === 'status' ? !wgl_bridge_made($post) : !wgl_bridge_content_allowed($post)) {
+    if ($m[3] === 'status' ? !wgl_bridge_made($post) && !wgl_bridge_may_take_off($post) : !wgl_bridge_content_allowed($post)) {
         return null;
     }
 
@@ -1580,6 +1620,106 @@ function wgl_bridge_made($post): bool
         && (string) get_post_meta((int) $post->ID, '_wgl_made', true) !== '';
 }
 
+/**
+ * A post that may be taken off the site, back to a draft: a published one with no password. A draft only
+ * when it was taken off this way, so that it can go back. Never a page, a product or a scheduled,
+ * private or pending one.
+ *
+ * @param WP_Post|object $post
+ */
+function wgl_bridge_may_take_off($post): bool
+{
+    return $post->post_type === 'post' && (string) $post->post_password === ''
+        && ($post->post_status === 'publish'
+            || ($post->post_status === 'draft' && (string) get_post_meta((int) $post->ID, '_wgl_off', true) !== ''));
+}
+
+/**
+ * Take a published post off the site, or put back one taken off here. Only the status changes: its
+ * address, dates and words stay, and it is never deleted or binned. It goes back only while nobody
+ * has saved it since, so that a person's unfinished words are never put in front of a visitor.
+ *
+ * @param WP_Post|object $post
+ * @return array{0: int, 1: array<string, mixed>}
+ */
+function wgl_bridge_take_off($post, string $value, string $expect): array
+{
+    $id = (int) $post->ID;
+
+    if (!in_array($value, ['draft', 'publish'], true)) {
+        return [400, ['ok' => false, 'error' => 'status']];
+    }
+
+    // Only a real change: "off" again would note the time of a person's later save as ours.
+    if ($value === (string) $post->post_status) {
+        return [409, ['ok' => false, 'error' => 'changed']];
+    }
+
+    if (!hash_equals(hash('sha256', (string) $post->post_status), $expect)) {
+        return [409, ['ok' => false, 'error' => 'changed']];
+    }
+
+    $kept = [];
+
+    foreach (['post_date', 'post_date_gmt', 'post_modified', 'post_modified_gmt', 'post_name'] as $column) {
+        if (isset($post->$column)) {
+            $kept[$column] = (string) $post->$column;
+        }
+    }
+
+    if ($value === 'publish') {
+        if ((string) get_post_meta($id, '_wgl_off', true) !== (string) ($post->post_modified ?? '')) {
+            return [409, ['ok' => false, 'error' => 'changed']];
+        }
+
+        $name = (string) ($post->post_name ?? '');
+
+        if ($name !== '' && function_exists('wp_unique_post_slug')
+            && wp_unique_post_slug($name, $id, 'publish', 'post', (int) ($post->post_parent ?? 0)) !== $name) {
+            return [422, ['ok' => false, 'error' => 'something else has its address now']];
+        }
+    } else {
+        update_post_meta($id, '_wgl_off', (string) ($post->post_modified ?? ''));
+    }
+
+    // WordPress moves the time of every save. This one is not an edit.
+    $keep = static function ($data, $asked = []) use ($id, $kept) {
+        return (int) ($asked['ID'] ?? 0) === $id ? array_merge($data, $kept) : $data;
+    };
+    add_filter('wp_insert_post_data', $keep, PHP_INT_MAX, 2);
+    kses_remove_filters();
+    $result = wp_update_post(['ID' => $id, 'post_status' => $value], true);
+    kses_init();
+    remove_filter('wp_insert_post_data', $keep, PHP_INT_MAX);
+
+    if (is_wp_error($result) || !$result) {
+        return [500, ['ok' => false, 'error' => 'not saved']];
+    }
+
+    clean_post_cache($id);
+    $after = get_post($id);
+
+    if ((string) $after->post_status === 'publish') {
+        delete_post_meta($id, '_wgl_off');
+    }
+
+    $item = wgl_bridge_content_item($after, 'status');
+
+    return [200, ['ok' => true, 'sha' => hash('sha256', $item['value']), 'url' => $item['url']]];
+}
+
+/**
+ * Nobody has saved it since Webgentic did: a person's save moves the time, whatever it changed.
+ *
+ * @param WP_Post|object $post
+ */
+function wgl_bridge_untouched($post): bool
+{
+    $saved = (string) get_post_meta((int) $post->ID, '_wgl_saved', true);
+
+    return $saved !== '' && $saved === (string) ($post->post_modified ?? '');
+}
+
 /** @param WP_Post|object $post */
 function wgl_bridge_content_allowed($post): bool
 {
@@ -1598,7 +1738,8 @@ function wgl_bridge_content_item($post, string $field): array
         return wgl_bridge_search_item($post, $field);
     }
 
-    $url = $post->post_status === 'draft' ? get_preview_post_link($post) : get_permalink($post);
+    // A menu has no page of its own: the front page is where it is seen.
+    $url = $post->post_type === 'wp_navigation' ? home_url('/') : ($post->post_status === 'draft' ? get_preview_post_link($post) : get_permalink($post));
 
     return [
         'ref' => $post->post_type . '/' . (int) $post->ID . '/' . $field,
@@ -1606,7 +1747,8 @@ function wgl_bridge_content_item($post, string $field): array
         'url' => is_string($url) ? $url : '',
         'value' => (string) $post->{(WGL_CONTENT_COLUMNS + ['status' => 'post_status'])[$field] ?? 'post_content'},
         'builder' => wgl_bridge_builder($post),
-    ] + wgl_bridge_shown_instead($post);
+    ] + ($post->post_type === 'wp_navigation' && $field === 'content' ? wgl_bridge_menu_listed((string) $post->post_content) : [])
+        + wgl_bridge_shown_instead($post);
 }
 
 /**
@@ -1695,6 +1837,13 @@ function wgl_bridge_content_answer(string $body, string $signature): array
 
     if ($op !== 'media' && strlen($body) > WGL_CONTENT_MAX) {
         return [413, ['ok' => false, 'error' => 'too large']];
+    }
+
+    // The shortcodes registered now. Whole only on a visitor's request: see wgl_bridge_codes().
+    if ($op === 'codes') {
+        global $shortcode_tags;
+
+        return [200, ['ok' => true, 'codes' => array_map('strval', array_keys((array) $shortcode_tags))]];
     }
 
     if ($op === 'create') {
@@ -1803,6 +1952,26 @@ function wgl_bridge_content_answer(string $body, string $signature): array
         return [200, ['ok' => true, 'items' => $items]];
     }
 
+    // Several pieces written in one request, in order, each exactly as a request for it alone would be,
+    // with its own answer. The first that is not saved stops the rest, as one at a time would.
+    if ($op === 'writes') {
+        $items = [];
+
+        foreach (array_slice(is_array($data['writes'] ?? null) ? $data['writes'] : [], 0, 15) as $one) {
+            $one = is_array($one) ? $one : [];
+            $ref = is_string($one['ref'] ?? null) ? $one['ref'] : '';
+            [$status, $answer] = wgl_bridge_ref_answer($ref, 'write', $one);
+            $items[] = ['ref' => $ref, 'status' => $status] + $answer;
+
+            // "ok" with the old words kept is not saved either.
+            if ($status !== 200 || (($answer['sha'] ?? '') === ($one['expect'] ?? '') && $answer['sha'] !== hash('sha256', (string) ($one['value'] ?? '')))) {
+                break;
+            }
+        }
+
+        return [200, ['ok' => true, 'items' => $items]];
+    }
+
     return wgl_bridge_ref_answer(isset($data['ref']) && is_string($data['ref']) ? $data['ref'] : '', $op, $data);
 }
 
@@ -1814,9 +1983,21 @@ function wgl_bridge_content_answer(string $body, string $signature): array
  */
 function wgl_bridge_ref_answer(string $ref, string $op, array $data): array
 {
+    // A category is no post: its name is the one thing of it that may be read or written.
+    if (preg_match('#^(product_cat|category)/([1-9][0-9]{0,18})/name$#D', $ref, $m)) {
+        return wgl_bridge_term_answer($m[1], (int) $m[2], $op, $data);
+    }
+
     $found = wgl_bridge_content_post($ref);
 
     if ($found === null) {
+        // One Webgentic made that is scheduled, private, pending or passworded now is there all the
+        // same. "No such content" would have it made a second time.
+        if (preg_match('#^(page|post)/([1-9][0-9]{0,18})/status$#D', $ref, $m) && ($post = get_post((int) $m[2])) && $post->post_type === $m[1]
+            && $post->post_status !== 'trash' && (string) get_post_meta((int) $post->ID, '_wgl_made', true) !== '') {
+            return [409, ['ok' => false, 'error' => 'changed']];
+        }
+
         return [404, ['ok' => false, 'error' => 'no such page content']];
     }
 
@@ -1824,6 +2005,10 @@ function wgl_bridge_ref_answer(string $ref, string $op, array $data): array
 
     if (wgl_bridge_search_key($field) !== '' || $field === 'alt') {
         return wgl_bridge_search_answer($post, $field, $op, $data);
+    }
+
+    if ($field === 'weight') {
+        return wgl_bridge_weight_answer($post, $op, $data);
     }
 
     if ($field === 'category') {
@@ -1882,6 +2067,7 @@ function wgl_bridge_ref_answer(string $ref, string $op, array $data): array
     // Saved as given. With no signed-in user WordPress would otherwise filter the whole page
     // through kses and could strip markup the page already had. The service writes only text
     // it has escaped itself; everything else in the value is what the page held before.
+    $untouched = wgl_bridge_untouched($post);
     kses_remove_filters();
     $result = wp_update_post(wp_slash(['ID' => (int) $post->ID, $column => $value]), true);
     kses_init();
@@ -1893,7 +2079,96 @@ function wgl_bridge_ref_answer(string $ref, string $op, array $data): array
     clean_post_cache((int) $post->ID);
     $saved = get_post((int) $post->ID);
 
+    // Our own edit of a page we made is not a person's; one made before it stays seen.
+    if ($untouched && $saved) {
+        update_post_meta((int) $post->ID, '_wgl_saved', (string) ($saved->post_modified ?? ''));
+    }
+
     return [200, ['ok' => true, 'sha' => hash('sha256', (string) ($saved ? $saved->{$column} : ''))]];
+}
+
+/**
+ * Read or write a category's name: a shop's or a blog's. Its address, parent and description stay
+ * as they are.
+ *
+ * @param array<string, mixed> $data
+ * @return array{0: int, 1: array<string, mixed>}
+ */
+function wgl_bridge_term_answer(string $taxonomy, int $id, string $op, array $data): array
+{
+    $shop = $taxonomy === 'product_cat';
+    $term = !$shop || function_exists('wc_get_product') ? get_term($id, $taxonomy) : null;
+
+    if (!is_object($term) || is_wp_error($term) || (int) $term->term_id !== $id || $term->taxonomy !== $taxonomy) {
+        return [404, ['ok' => false, 'error' => 'no such page content']];
+    }
+
+    // WordPress keeps "&" and its like as entities; a person reads and writes the characters.
+    $name = static function ($one): string {
+        return html_entity_decode((string) $one->name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    };
+
+    if ($op === 'read') {
+        $url = get_term_link($term);
+
+        return [200, ['ok' => true, 'item' => [
+            'ref' => $taxonomy . '/' . $id . '/name', 'title' => $name($term), 'url' => is_string($url) ? $url : '',
+            'value' => $name($term), 'builder' => '',
+        ]]];
+    }
+
+    if ($op !== 'write') {
+        return [400, ['ok' => false, 'error' => 'op']];
+    }
+
+    if (!hash_equals(hash('sha256', $name($term)), isset($data['expect']) && is_string($data['expect']) ? $data['expect'] : '')) {
+        return [409, ['ok' => false, 'error' => 'changed']];
+    }
+
+    $value = isset($data['value']) && is_string($data['value']) ? $data['value'] : '';
+
+    // Only a name WordPress keeps as it is given.
+    $kept = static function (string $one): bool {
+        return $one !== '' && strlen($one) <= 200 && sanitize_text_field($one) === $one;
+    };
+
+    if (!$kept($value)) {
+        return [422, ['ok' => false, 'item' => true, 'error' => 'that is not a name a category can have']];
+    }
+
+    // Undo writes the old name back, so one that could not be written again is left alone.
+    if (!$kept($name($term))) {
+        return [422, ['ok' => false, 'item' => true, 'error' => 'its name now could not be put back by Undo, so it was left as it is']];
+    }
+
+    $beside = get_terms(['taxonomy' => $taxonomy, 'hide_empty' => false, 'parent' => (int) $term->parent]);
+
+    if (!is_array($beside)) {
+        return [500, ['ok' => false, 'error' => 'the categories could not be read']];
+    }
+
+    foreach ($beside as $other) {
+        if ((int) $other->term_id !== $id && strcasecmp($name($other), $value) === 0) {
+            return [422, ['ok' => false, 'item' => true, 'error' => 'there is a category with that name already']];
+        }
+    }
+
+    // With no signed-in user WordPress would filter the description it saves again with the name.
+    $filtered = remove_filter('pre_term_description', 'wp_filter_kses');
+    $result = wp_update_term($id, $taxonomy, ['name' => wp_slash($value), 'slug' => $term->slug]);
+
+    if ($filtered) {
+        add_filter('pre_term_description', 'wp_filter_kses');
+    }
+
+    if (is_wp_error($result)) {
+        return [500, ['ok' => false, 'error' => 'not saved']];
+    }
+
+    clean_term_cache($id, $taxonomy);
+    $saved = get_term($id, $taxonomy);
+
+    return [200, ['ok' => true, 'sha' => hash('sha256', is_object($saved) && !is_wp_error($saved) ? $name($saved) : '')]];
 }
 
 /** Where a page's own search title or description is kept, or '' for any other field. */
@@ -2293,8 +2568,17 @@ function wgl_bridge_create(array $data): array
         return [400, ['ok' => false, 'error' => 'page']];
     }
 
+    // A menu that lists the pages by itself goes by their order number: a new page goes last.
+    $order = 0;
+
+    if ($type === 'page') {
+        $pages = get_posts(['post_type' => ['page'], 'post_status' => ['publish'], 'numberposts' => 1, 'orderby' => 'menu_order', 'order' => 'DESC', 'suppress_filters' => true]);
+        $order = 1 + max([0, ...array_map(static fn ($one): int => (int) ($one->menu_order ?? 0), array_values($pages))]);
+    }
+
     kses_init_filters();
     $id = wp_insert_post(wp_slash([
+        'menu_order' => $order,
         'post_type' => $type,
         'post_status' => 'draft',
         'post_title' => $title,
@@ -2309,6 +2593,8 @@ function wgl_bridge_create(array $data): array
     }
 
     $post = get_post((int) $id);
+    // When Webgentic last saved it: a later time means somebody else has.
+    update_post_meta((int) $id, '_wgl_saved', (string) $post->post_modified);
 
     return [200, [
         'ok' => true,
@@ -2341,6 +2627,16 @@ function wgl_bridge_author(string $email): int
  */
 function wgl_bridge_status($post, string $op, array $data): array
 {
+    // A write that names no reviewed words takes a post off, or puts back one taken off.
+    if ($op === 'write' && !isset($data['hold']) && wgl_bridge_may_take_off($post)) {
+        return wgl_bridge_take_off($post, isset($data['value']) && is_string($data['value']) ? $data['value'] : '',
+            isset($data['expect']) && is_string($data['expect']) ? $data['expect'] : '');
+    }
+
+    if (!wgl_bridge_made($post)) {
+        return [404, ['ok' => false, 'error' => 'no such page content']];
+    }
+
     $hold = isset($data['hold']) && is_array($data['hold']) ? $data['hold'] : [];
 
     // What was reviewed is what is published: someone may have edited the draft since.
@@ -2358,6 +2654,37 @@ function wgl_bridge_status($post, string $op, array $data): array
         return wp_trash_post((int) $post->ID) ? [200, ['ok' => true]] : [500, ['ok' => false, 'error' => 'not saved']];
     }
 
+    $untouched = wgl_bridge_untouched($post);
+
+    // Undo of something new: into WordPress's own bin, never deleted, and only while it is a draft
+    // with the words, and the time, that Webgentic left it with.
+    if ($op === 'remove') {
+        // With the bin switched off, binning deletes for good.
+        if (defined('EMPTY_TRASH_DAYS') && !EMPTY_TRASH_DAYS) {
+            // Not 409: that is read as "a person changed it".
+            return [422, ['ok' => false, 'error' => 'no bin']];
+        }
+
+        // Made before the time was noted: nothing says whether a person has saved it since.
+        if ((string) get_post_meta((int) $post->ID, '_wgl_saved', true) === '') {
+            return [422, ['ok' => false, 'error' => 'made before pages could be removed']];
+        }
+
+        if ($post->post_status !== 'draft' || !isset($hold['title'], $hold['content']) || !$untouched || (string) ($post->post_excerpt ?? '') !== ''
+            || (string) get_post_meta((int) $post->ID, '_edit_last', true) !== '' || (int) ($post->comment_count ?? 0) > 0
+            || (function_exists('has_post_thumbnail') && has_post_thumbnail($post))
+            // Set as the front, posts or privacy page since: binning it would reset that setting.
+            || in_array((int) $post->ID, array_map(static fn (string $name): int => (int) get_option($name, 0), ['page_on_front', 'page_for_posts', 'wp_page_for_privacy_policy']), true)) {
+            return [409, ['ok' => false, 'error' => 'changed']];
+        }
+
+        kses_remove_filters();
+        $binned = wp_trash_post((int) $post->ID);
+        kses_init();
+
+        return $binned ? [200, ['ok' => true]] : [500, ['ok' => false, 'error' => 'not saved']];
+    }
+
     $value = isset($data['value']) && is_string($data['value']) ? $data['value'] : '';
 
     if ($op !== 'write' || !in_array($value, ['draft', 'publish'], true) || ($value === 'publish' && !isset($hold['title'], $hold['content']))) {
@@ -2366,6 +2693,12 @@ function wgl_bridge_status($post, string $op, array $data): array
 
     if (!hash_equals(hash('sha256', (string) $post->post_status), isset($data['expect']) && is_string($data['expect']) ? $data['expect'] : '')) {
         return [409, ['ok' => false, 'error' => 'changed']];
+    }
+
+    // Made the home page or the posts page by hand since: as a draft, that address would be gone.
+    if ($value === 'draft' && (string) $post->post_status === 'publish' && get_option('show_on_front') === 'page'
+        && in_array((int) $post->ID, [(int) get_option('page_on_front', 0), (int) get_option('page_for_posts', 0)], true)) {
+        return [422, ['ok' => false, 'error' => 'it is the home page or the posts page now: choose another under Settings, Reading, then press Undo again']];
     }
 
     // Only the status changes: the words are saved again as they are, not filtered.
@@ -2378,18 +2711,102 @@ function wgl_bridge_status($post, string $op, array $data): array
     }
 
     clean_post_cache((int) $post->ID);
-    $item = wgl_bridge_content_item(get_post((int) $post->ID), 'status');
+    $after = get_post((int) $post->ID);
+
+    // Our own change of status is not a person's; one made before it stays seen.
+    if ($untouched) {
+        update_post_meta((int) $post->ID, '_wgl_saved', (string) ($after->post_modified ?? ''));
+    }
+
+    $item = wgl_bridge_content_item($after, 'status');
 
     return [200, ['ok' => true, 'sha' => hash('sha256', $item['value']), 'url' => $item['url']]];
 }
 
 /**
- * The published pages and posts with their words, the last changed first.
+ * The menus a block theme keeps as content, the newest first: a navigation block that names none
+ * shows that one. A menu that holds a "page list" has no entries of its own, so `listed` says the
+ * same menu with each page as a link, as WordPress's own editor writes it when asked to edit one.
+ *
+ * @return list<array<string, mixed>>
+ */
+function wgl_bridge_menus(): array
+{
+    $items = [];
+
+    foreach (get_posts(['post_type' => ['wp_navigation'], 'post_status' => ['publish'], 'has_password' => false,
+        'numberposts' => 10, 'orderby' => 'date', 'order' => 'DESC', 'suppress_filters' => true]) as $post) {
+        if (wgl_bridge_content_allowed($post)) {
+            $items[] = wgl_bridge_content_item($post, 'content');
+        }
+    }
+
+    return $items;
+}
+
+/**
+ * What a menu is read with when it holds a page list: the same menu with the links written out. Every page the
+ * list shows, or nothing: a link left out would take that page out of the menu.
+ */
+function wgl_bridge_menu_listed(string $content): array
+{
+    if (preg_match('~<!--\s+wp:page-list\s+/-->~', $content) !== 1) {
+        return [];
+    }
+
+    // A page with a password is listed like any other, by its title.
+    $pages = get_posts(['post_type' => ['page'], 'post_status' => ['publish'],
+        'numberposts' => 201, 'orderby' => ['menu_order' => 'ASC', 'title' => 'ASC'], 'suppress_filters' => true]);
+
+    if (count($pages) > 200) {
+        return [];
+    }
+
+    $under = [];
+
+    foreach ($pages as $page) {
+        $under[(int) $page->post_parent][] = $page;
+    }
+
+    $links = wgl_bridge_page_links($under, 0);
+    $listed = (string) preg_replace_callback('~<!--\s+wp:page-list\s+/-->~', static function () use ($links): string {
+        return $links;
+    }, $content);
+
+    return $links === '' ? [] : ['listed' => $listed];
+}
+
+/**
+ * The pages under one page as a menu's links, in the order a page list shows them.
+ *
+ * @param array<int, list<object>> $under the pages by the page they are under
+ */
+function wgl_bridge_page_links(array $under, int $parent): string
+{
+    $links = [];
+
+    foreach ($under[$parent] ?? [] as $page) {
+        // An address from the site's own root, which holds wherever the site is served.
+        $settings = (string) json_encode([
+            'label' => wp_strip_all_tags((string) $page->post_title), 'type' => 'page', 'id' => (int) $page->ID,
+            'url' => (string) wp_make_link_relative((string) get_permalink($page)), 'kind' => 'post-type',
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
+        $below = wgl_bridge_page_links($under, (int) $page->ID);
+        $links[] = $below === '' ? '<!-- wp:navigation-link ' . $settings . ' /-->'
+            : '<!-- wp:navigation-submenu ' . $settings . " -->\n" . $below . "\n<!-- /wp:navigation-submenu -->";
+    }
+
+    return implode("\n", $links);
+}
+
+/**
+ * The published pages and posts with their words, the last changed first, and the site's menus.
  *
  * @return array{0: int, 1: array<string, mixed>}
  */
 function wgl_bridge_pages(): array
 {
+    $menus = ['menus' => wgl_bridge_menus(), 'classic' => function_exists('wp_get_nav_menus') && wp_get_nav_menus() !== []];
     $posts = get_posts([
         'post_type' => ['page', 'post'], 'post_status' => ['publish'], 'has_password' => false,
         'numberposts' => 81, 'orderby' => 'modified', 'order' => 'DESC', 'suppress_filters' => true,
@@ -2401,7 +2818,7 @@ function wgl_bridge_pages(): array
         $bytes += strlen((string) $post->post_content);
 
         if (count($items) === 80 || $bytes > 4000000) {
-            return [200, ['ok' => true, 'items' => $items, 'more' => true, 'search' => wgl_bridge_seo_plugin() === '' && wgl_bridge_search_reads()]];
+            return [200, ['ok' => true, 'items' => $items, 'more' => true, 'search' => wgl_bridge_seo_plugin() === '' && wgl_bridge_search_reads()] + $menus];
         }
 
         if (wgl_bridge_content_allowed($post)) {
@@ -2409,7 +2826,7 @@ function wgl_bridge_pages(): array
         }
     }
 
-    return [200, ['ok' => true, 'items' => $items, 'more' => false, 'search' => wgl_bridge_seo_plugin() === '' && wgl_bridge_search_reads()]];
+    return [200, ['ok' => true, 'items' => $items, 'more' => false, 'search' => wgl_bridge_seo_plugin() === '' && wgl_bridge_search_reads()] + $menus];
 }
 
 /**
@@ -2451,6 +2868,360 @@ function wgl_bridge_alt_item($post): array
         'value' => (string) get_post_meta((int) $post->ID, '_wp_attachment_image_alt', true),
         'builder' => '',
     ];
+}
+
+/**
+ * Where a library picture's main file is, when it is one that lighter copies may be made beside:
+ * a JPEG, PNG or WebP that is there, inside the uploads folder. Or why not.
+ *
+ * @return array{0: string, 1: string} the file, and '' or why not
+ */
+function wgl_bridge_weight_file(int $id): array
+{
+    $file = (string) get_attached_file($id, true);
+    $real = $file === '' ? false : realpath($file);
+    $base = realpath((string) (wp_get_upload_dir()['basedir'] ?? ''));
+
+    if ($real === false || !is_file($real)) {
+        return ['', 'its file is missing'];
+    }
+
+    if ($base === false || strpos(wp_normalize_path($real), rtrim(wp_normalize_path($base), '/') . '/') !== 0) {
+        return ['', 'its file is not in the uploads folder'];
+    }
+
+    $mime = (string) get_post_mime_type($id);
+
+    if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true) || !wp_image_editor_supports(['mime_type' => $mime])) {
+        return ['', 'this kind of picture cannot be made smaller here'];
+    }
+
+    // An animated WebP or PNG says so before its first frame.
+    $head = (string) file_get_contents($real, false, null, 0, 65536);
+
+    if (($mime === 'image/webp' && substr($head, 12, 4) === 'VP8X' && (ord($head[20] ?? "\0") & 2) !== 0)
+        || ($mime === 'image/png' && strpos(explode('IDAT', $head, 2)[0], 'acTL') !== false)) {
+        return ['', 'it moves, and a smaller copy would stand still'];
+    }
+
+    return [$file, ''];
+}
+
+/** 'lighter' while the picture uses the copies made here, 'as uploaded' otherwise. */
+function wgl_bridge_weight_now(int $id): string
+{
+    $kept = get_post_meta($id, '_wgl_lighter', true);
+
+    return is_array($kept) && ($kept['done'] ?? false) === true && (string) get_post_meta($id, '_wp_attached_file', true) === $kept['now'] ? 'lighter' : 'as uploaded';
+}
+
+/**
+ * Make one smaller copy of $from at $to. With $size the picture is cut or fitted to it.
+ *
+ * @param array{width?: int, height?: int, crop?: bool|array}|null $size
+ * @return array{file: string, width: int, height: int, mime-type: string, filesize: int}|null null when none was made
+ */
+function wgl_bridge_weight_copy(string $from, ?array $size, string $suffix, array &$made, callable $keep): ?array
+{
+    $editor = wp_get_image_editor($from);
+
+    if (is_wp_error($editor)) {
+        return null;
+    }
+
+    // A camera's "turn me" note is not kept in a copy, so the copy is turned.
+    if (method_exists($editor, 'maybe_exif_rotate')) {
+        $editor->maybe_exif_rotate();
+    }
+
+    if ($size !== null && is_wp_error($editor->resize((int) ($size['width'] ?? 0) ?: null, (int) ($size['height'] ?? 0) ?: null, $size['crop'] ?? false))) {
+        return null;
+    }
+
+    $is = $editor->get_size();
+    $info = pathinfo($from);
+    $stem = $info['dirname'] . '/' . $info['filename'] . ($suffix !== '' ? $suffix : '-' . $is['width'] . 'x' . $is['height']);
+
+    // Never over a file that is there already.
+    for ($n = 1, $to = $stem . '.' . $info['extension']; file_exists($to); $n++) {
+        $to = $stem . '-' . $n . '.' . $info['extension'];
+    }
+
+    // Named before it is written, so that Undo takes it away even after a save that stopped half way.
+    $keep(basename($to));
+    // The name was checked and listed, so no plugin that prefers another format may change it.
+    add_filter('image_editor_output_format', '__return_empty_array', PHP_INT_MAX);
+    $saved = $editor->save($to);
+    remove_filter('image_editor_output_format', '__return_empty_array', PHP_INT_MAX);
+
+    if (is_wp_error($saved) || !is_file($to) || basename((string) $saved['path']) !== basename($to)) {
+        return null;
+    }
+
+    clearstatcache(true, $to);
+
+    // A copy that is not lighter than what it copies is not used.
+    if (filesize($to) >= 0.9 * filesize($from)) {
+        wp_delete_file($to);
+
+        return null;
+    }
+
+    $made[] = basename($to);
+
+    return ['file' => basename($to), 'width' => (int) $is['width'], 'height' => (int) $is['height'], 'mime-type' => (string) $saved['mime-type'], 'filesize' => (int) filesize($to)];
+}
+
+/** Give one picture lighter copies. The uploaded file stays as it is. Returns '' or why not. */
+function wgl_bridge_lighten(int $id): string
+{
+    // A save that stopped half way is cleared first. A finished record is left over from a picture replaced
+    // since: putting that back would undo the replacement, so it is only forgotten.
+    $old = get_post_meta($id, '_wgl_lighter', true);
+
+    if (is_array($old) && ($old['done'] ?? false) === true) {
+        delete_post_meta($id, '_wgl_lighter');
+    } else {
+        wgl_bridge_unlighten($id);
+    }
+
+    [$file, $why] = wgl_bridge_weight_file($id);
+
+    if ($why !== '') {
+        return $why;
+    }
+
+    $size = @getimagesize($file);
+
+    if (!$size) {
+        return 'its file is not a picture that can be read';
+    }
+
+    wp_raise_memory_limit('image');
+    $limit = wp_convert_hr_to_bytes((string) ini_get('memory_limit'));
+
+    if ($limit > 0 && $size[0] * $size[1] * 10 > $limit - memory_get_usage()) {
+        return 'it is too large to make smaller in the memory this website has';
+    }
+
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    $meta = wp_get_attachment_metadata($id, true);
+    $kept = [
+        'done' => false,
+        'file' => (string) get_post_meta($id, '_wp_attached_file', true),
+        'meta' => metadata_exists('post', $id, '_wp_attachment_metadata') ? get_post_meta($id, '_wp_attachment_metadata', true) : null,
+        'made' => [],
+        'now' => '',
+    ];
+    $keep = static function (string $name) use ($id, &$kept): void {
+        $kept['made'][] = $name;
+        update_post_meta($id, '_wgl_lighter', wp_slash($kept));
+    };
+    $made = [];
+    $meta = is_array($meta) ? $meta : [];
+    $full = basename($file);
+    $large = max($size[0], $size[1]) > 2560;
+    $main = wgl_bridge_weight_copy($file, $large ? ['width' => 2560, 'height' => 2560] : null, $large ? '-scaled' : '-lighter', $made, $keep);
+    $sizes = is_array($meta['sizes'] ?? null) ? $meta['sizes'] : [];
+    $done = [];
+
+    foreach (wp_get_registered_image_subsizes() as $name => $wanted) {
+        $have = $sizes[$name]['file'] ?? '';
+
+        // It has a smaller copy of its own already.
+        if ($have !== '' && $have !== $full && is_file(dirname($file) . '/' . $have)) {
+            continue;
+        }
+
+        $same = serialize([$wanted['width'], $wanted['height'], $wanted['crop']]);
+        $done[$same] = $done[$same] ?? wgl_bridge_weight_copy($file, $wanted, '', $made, $keep);
+
+        if ($done[$same] !== null) {
+            $sizes[$name] = $done[$same];
+        }
+    }
+
+    // What still names the heavy file as a size names the lighter one.
+    foreach ($main === null ? [] : $sizes as $name => $one) {
+        if (($one['file'] ?? '') === $full) {
+            $sizes[$name] = $main;
+        }
+    }
+
+    if ($made === []) {
+        wgl_bridge_unlighten($id);
+
+        return 'no copy of it would be lighter';
+    }
+
+    $dir = dirname($kept['file']);
+    $now = $main === null ? $kept['file'] : ($dir === '.' ? '' : $dir . '/') . $main['file'];
+    $meta = array_merge($meta, [
+        'file' => $main === null ? ($meta['file'] ?? $now) : $now,
+        'width' => $main['width'] ?? $size[0],
+        'height' => $main['height'] ?? $size[1],
+        'filesize' => $main['filesize'] ?? (int) filesize($file),
+        'sizes' => $sizes,
+    ]);
+
+    if ($main !== null && !isset($meta['original_image'])) {
+        $meta['original_image'] = $full;
+    }
+
+    update_post_meta($id, '_wp_attached_file', wp_slash($now));
+    wp_update_attachment_metadata($id, $meta);
+    $kept = ['done' => true, 'now' => $now, 'made' => $made] + $kept;
+    update_post_meta($id, '_wgl_lighter', wp_slash($kept));
+    clean_post_cache($id);
+
+    return '';
+}
+
+/**
+ * Whether a page, a setting or a builder's data names this file, other than the picture's own record.
+ * A copy that is named has been used since, and deleting it would leave a broken picture.
+ */
+function wgl_bridge_weight_named(string $name): bool
+{
+    global $wpdb;
+
+    // Builders keep addresses as JSON, and the name alone is the same there.
+    $like = '%' . $wpdb->esc_like($name) . '%';
+
+    foreach ([
+        "SELECT 1 FROM {$wpdb->posts} WHERE post_type <> 'revision' AND post_content LIKE %s LIMIT 1",
+        "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key NOT IN ('_wgl_lighter', '_wp_attachment_metadata', '_wp_attached_file') AND meta_value LIKE %s LIMIT 1",
+        "SELECT 1 FROM {$wpdb->options} WHERE option_name NOT LIKE '%%transient%%' AND option_value LIKE %s LIMIT 1",
+    ] as $query) {
+        if ($wpdb->get_var($wpdb->prepare($query, $like)) !== null) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Put a picture back as it was before wgl_bridge_lighten(), and take away only the files that made,
+ * and of those only the ones nothing else has come to name.
+ */
+function wgl_bridge_unlighten(int $id): void
+{
+    $kept = get_post_meta($id, '_wgl_lighter', true);
+
+    if (!is_array($kept)) {
+        return;
+    }
+
+    // After a save that stopped half way, another file may have been chosen since: it stays.
+    $is = (string) get_post_meta($id, '_wp_attached_file', true);
+
+    if (($kept['done'] ?? false) !== true && $is !== (string) $kept['file'] && !in_array(basename($is), (array) $kept['made'], true)) {
+        delete_post_meta($id, '_wgl_lighter');
+
+        return;
+    }
+
+    $where = dirname((string) get_attached_file($id, true));
+    update_post_meta($id, '_wp_attached_file', wp_slash((string) $kept['file']));
+
+    if ($kept['meta'] === null) {
+        delete_post_meta($id, '_wp_attachment_metadata');
+    } else {
+        update_post_meta($id, '_wp_attachment_metadata', wp_slash($kept['meta']));
+    }
+
+    foreach ((array) $kept['made'] as $name) {
+        if (is_string($name) && $name !== '' && $name === basename($name) && is_file($where . '/' . $name) && !wgl_bridge_weight_named($name)) {
+            wp_delete_file($where . '/' . $name);
+        }
+    }
+
+    delete_post_meta($id, '_wgl_lighter');
+    clean_post_cache($id);
+}
+
+/** How many published pages, posts and products print this file by its own address. */
+function wgl_bridge_weight_printed(string $name): int
+{
+    return $name === '' ? 0 : count(get_posts(['post_type' => ['page', 'post', 'product'], 'post_status' => 'publish', 'numberposts' => 100,
+        'fields' => 'ids', 'suppress_filters' => true, 's' => $name, 'search_columns' => ['post_content']]));
+}
+
+/**
+ * Read or write how heavy a picture is: 'as uploaded' or 'lighter'. A request names the picture's
+ * number and one of the two words, never a file.
+ *
+ * @param WP_Post|object       $post
+ * @param array<string, mixed> $data
+ * @return array{0: int, 1: array<string, mixed>}
+ */
+function wgl_bridge_weight_answer($post, string $op, array $data): array
+{
+    $id = (int) $post->ID;
+
+    if ($op === 'read') {
+        [$file, $why] = wgl_bridge_weight_file($id);
+        $url = (string) wp_get_attachment_url($id);
+
+        if ($why !== '') {
+            return [422, ['ok' => false, 'item' => true, 'error' => $why]];
+        }
+
+        return [200, ['ok' => true, 'item' => [
+            'ref' => 'attachment/' . $id . '/weight',
+            'title' => basename($file),
+            'url' => $url,
+            'value' => wgl_bridge_weight_now($id),
+            'builder' => '',
+            'bytes' => (int) filesize($file),
+            'printed' => wgl_bridge_weight_printed(basename($url)),
+        ]]];
+    }
+
+    if ($op !== 'write') {
+        return [400, ['ok' => false, 'error' => 'op']];
+    }
+
+    $value = isset($data['value']) && is_string($data['value']) ? $data['value'] : '';
+    $expect = isset($data['expect']) && is_string($data['expect']) ? $data['expect'] : '';
+
+    if (!in_array($value, ['lighter', 'as uploaded'], true)) {
+        return [400, ['ok' => false, 'item' => true, 'error' => 'value']];
+    }
+
+    $lock = wgl_bridge_search_lock($id);
+
+    if ($lock === null) {
+        return [503, ['ok' => false, 'error' => 'another change to this picture is being saved, so try again']];
+    }
+
+    try {
+        wp_cache_delete($id, 'post_meta');
+
+        if (!hash_equals(hash('sha256', wgl_bridge_weight_now($id)), $expect)) {
+            return [409, ['ok' => false, 'error' => 'changed']];
+        }
+
+        if ($value === wgl_bridge_weight_now($id)) {
+            return [200, ['ok' => true, 'sha' => hash('sha256', $value)]];
+        }
+
+        if ($value === 'lighter') {
+            $why = wgl_bridge_lighten($id);
+
+            if ($why !== '') {
+                return [422, ['ok' => false, 'item' => true, 'error' => $why]];
+            }
+        } else {
+            wgl_bridge_unlighten($id);
+        }
+
+        return [200, ['ok' => true, 'sha' => hash('sha256', $value)]];
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 /**
@@ -2600,7 +3371,8 @@ function wgl_bridge_thing($post): array
     $gallery = $post->post_type === 'product' ? explode(',', (string) get_post_meta($id, '_product_image_gallery', true)) : [];
     $url = get_permalink($post);
 
-    return [
+    // When a post was published says which are old.
+    return ($post->post_type === 'post' ? ['date' => substr((string) ($post->post_date ?? ''), 0, 10)] : []) + [
         'ref' => $post->post_type . '/' . $id,
         'type' => (string) $post->post_type,
         'id' => $id,
@@ -2623,7 +3395,36 @@ function wgl_bridge_thing($post): array
         // Something to see that is not words: a block that draws itself, a picture, a film, a form.
         'shows' => preg_match('~/-->|<(?:img|picture|iframe|video|audio|object|embed|svg|form|table|canvas)\b~i', $content) === 1,
         'uses' => array_values(array_unique(array_filter(array_map('intval', array_merge([$picture], $gallery, $shown[1]))))),
+        'bare' => wgl_bridge_bare_pictures($content),
     ];
+}
+
+/**
+ * The pictures a text shows with no description of their own, as an HTML parser reads it: one in a
+ * comment or a script is not one.
+ *
+ * @return list<array{src: string, id: int}> id is the number the picture's class gives, or 0
+ */
+function wgl_bridge_bare_pictures(string $content): array
+{
+    if (stripos($content, '<img') === false || !class_exists('DOMDocument')) {
+        return [];
+    }
+
+    $page = new DOMDocument();
+    $quiet = libxml_use_internal_errors(true);
+    $page->loadHTML('<?xml encoding="utf-8"?><div>' . $content . '</div>');
+    libxml_clear_errors();
+    libxml_use_internal_errors($quiet);
+    $bare = [];
+
+    foreach ($page->getElementsByTagName('img') as $img) {
+        if (count($bare) < 100 && trim($img->getAttribute('alt')) === '' && $img->getAttribute('src') !== '') {
+            $bare[] = ['src' => $img->getAttribute('src'), 'id' => preg_match('/(?:^|\s)wp-image-([1-9][0-9]{0,17})(?:\s|$)/', $img->getAttribute('class'), $m) === 1 ? (int) $m[1] : 0];
+        }
+    }
+
+    return $bare;
 }
 
 /**
@@ -3108,6 +3909,34 @@ function wgl_bridge_content(): void
 }
 
 add_action('admin_post_nopriv_wgl_content', 'wgl_bridge_content');
+
+/**
+ * The same signed request on the front of the site, for the one question that only a visitor's
+ * load can answer: a plugin may register a shortcode there and not in the admin. Last of all, so
+ * that one added late is in the list too.
+ */
+function wgl_bridge_codes(): void
+{
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !isset($_SERVER['HTTP_X_WEBGENTIC_SIGNATURE'])) {
+        return;
+    }
+
+    $body = (string) file_get_contents('php://input', false, null, 0, 1000);
+    $asked = json_decode($body, true);
+
+    if (!is_array($asked) || ($asked['op'] ?? '') !== 'codes') {
+        return;
+    }
+
+    [$status, $answer] = wgl_bridge_content_answer($body, (string) ($_SERVER['HTTP_X_WEBGENTIC_SIGNATURE'] ?? ''));
+    status_header($status);
+    nocache_headers();
+    header('Content-Type: application/json');
+    echo wp_json_encode($answer);
+    exit;
+}
+
+add_action('template_redirect', 'wgl_bridge_codes', PHP_INT_MAX);
 add_action('admin_post_wgl_content', 'wgl_bridge_content');
 
 /* ---------------------------------------------------------------------------------------

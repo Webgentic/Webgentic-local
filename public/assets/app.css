@@ -2451,3 +2451,4 @@ html.is-working .msg-user p { display: -webkit-box; -webkit-box-orient: vertical
 @keyframes work-rolls { from { transform: translateY(100%); opacity: 0; } }
 @keyframes work-breathes { 50% { transform: scale(.86); } }
 @keyframes bubble-lands { from { opacity: 0; transform: scale(.94) translateY(8px); } }
+.plan-yes .card-actions { padding-top: 10px; }

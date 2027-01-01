@@ -57,3 +57,5 @@ Read the template, stylesheet or plugin setting that causes it before you say wh
 A fix the AI editor can do in the theme (smaller pictures by using the sizes the site already has, `loading`, `width` and
 `height`, a stylesheet or script only where needed, a font that swaps): `who` is `ai`. Server, caching, hosting, plugin
 settings: `who` is `you`, with steps.
+On a WordPress site, making a picture of the media library lighter is `ai` too: a plan in groups does it, with smaller copies beside
+the uploaded file, and it can be undone.

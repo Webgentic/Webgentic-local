@@ -142,7 +142,7 @@
 
     // "See the new page": the draft, in the site's own theme, before it is published.
     function newPageButton(page) {
-        var words = reviewNewPages.length === 1 ? 'See the new page' : 'See ' + page.label.replace(/ (page|post), new$/, '');
+        var words = reviewNewPages.length === 1 ? 'See the new page' : 'See ' + page.label.replace(/ (page|post), new( \(.*\))?$/, '');
 
         if (!beside()) {
             var link = el('a', 'btn-secondary', words);

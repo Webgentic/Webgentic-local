@@ -15,9 +15,16 @@ return static function (Harness $h): void {
     $secret = str_repeat('s', 40);
 
     // A bridge whose transport is one PHP process for each request; the shop is kept in a file between them.
-    // The stand-in runs with no settings file, which on most servers leaves mbstring out too.
-    $bare = proc_open([PHP_BINARY, '-n', '-r', 'exit(extension_loaded("mbstring") ? 0 : 1);'], [], $pipes);
-    $load = $bare !== false && proc_close($bare) === 0 ? [] : ['-d', 'extension=mbstring'];
+    // The stand-in runs with no settings file, which on most Linux servers leaves mbstring and dom out too.
+    $load = [];
+
+    foreach (['mbstring', 'dom'] as $extension) {
+        $bare = proc_open([PHP_BINARY, '-n', '-r', 'exit(extension_loaded("' . $extension . '") ? 0 : 1);'], [], $pipes);
+
+        if ($bare === false || proc_close($bare) !== 0) {
+            array_push($load, '-d', 'extension=' . $extension);
+        }
+    }
 
     if (PHP_OS_FAMILY === 'Windows') {
         $load = ['-d', 'extension_dir=' . ini_get('extension_dir'), ...$load];
@@ -71,6 +78,15 @@ return static function (Harness $h): void {
         $h->assertSame(['product/58'], $things['pictures'][0]['used']);
         $h->assertSame('', $things['pictures'][0]['alt']);
         $h->assertSame(0, $things['more']);
+    });
+
+    $h->run('things names the pictures a page shows with no description, as an HTML parser reads the page', function (Harness $h) use ($site): void {
+        [$bridge] = $site($h, ['content' => [5 => '<p><img src="/up/a-300x200.jpg" alt="" class="x wp-image-44"/><img src="/up/b.jpg">'
+            . '<img src="/up/c.jpg" alt="A boat"><!-- <img src="/up/d.jpg"> --></p><script>var a = \'<img src="/up/e.jpg">\';</script>']]);
+        $byRef = array_column($bridge->things()['items'], null, 'ref');
+
+        $h->assertSame([['src' => '/up/a-300x200.jpg', 'id' => 44], ['src' => '/up/b.jpg', 'id' => 0]], $byRef['page/5']['bare'] ?? null);
+        $h->assertTrue(!isset($byRef['post/6']['bare']));
     });
 
     $h->run('things come 200 to an answer and are put together, a picture named by a later one included', function (Harness $h) use ($site): void {

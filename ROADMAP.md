@@ -19,6 +19,13 @@ tell us. [Say what you need](#-have-a-say).
 - [x] Image generation, with your own OpenAI or Google key
 - [x] A contact form on a WordPress page, by asking
 
+**WordPress**
+
+- [x] New blog posts as WordPress drafts, and old ones taken off the site without deleting them
+- [x] Entries of a block menu, and the names of shop categories, by asking
+- [x] A picture's description on every page that shows it, and lighter copies of heavy pictures
+- [x] Undo that puts a new page or post in WordPress's bin, unless somebody has saved it since
+
 **Bigger jobs**
 
 - [x] One plan in groups: tick what you want, each part is a draft of its own
@@ -41,18 +48,18 @@ tell us. [Say what you need](#-have-a-say).
 - [ ] Site title, tagline, home page and redirects by asking
 - [ ] Categories, tags, main picture and web address of a post or page
 - [ ] Menus, widgets, theme options, custom fields and comments
+- [ ] Old blog posts to the bin, after you confirm
 - [ ] Your WordPress administrator account as the owner, with no second account
-- [ ] New blog posts as WordPress drafts, and old ones to the bin after you confirm
 
 **WooCommerce**
 
 - [ ] Price, sale price and stock by asking, each shown before it is published
-- [ ] Create and rename product categories, and move many products at once
+- [ ] Create product categories, and move many products at once
 - [ ] Hundreds of products in one job, a group at a time, with the browser shut
 
 **Publishing and Undo**
 
-- [ ] Undo of everything a publish added: the new page, the posts and the uploaded pictures
+- [ ] Undo that takes off the pictures a publish uploaded, too
 - [ ] Undo while a big plan is still publishing
 - [ ] A check after Publish that says in plain English what it saw
 
@@ -70,7 +77,6 @@ tell us. [Say what you need](#-have-a-say).
 - [ ] Install, update and remove plugins by asking, with a copy to go back to
 - [ ] New products, attributes, variations and coupons
 - [ ] The contact form with Contact Form 7, WPForms and other form plugins
-- [ ] A picture's description on every page that shows it, not only in the media library
 
 **Drupal and Magento**
 

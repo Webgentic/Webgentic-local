@@ -65,6 +65,9 @@ final class ContentBridge
     /** @var \Closure(string, string, array<string, string>): array{status: int, body: string} */
     private \Closure $transport;
 
+    /** @var array<string, list<string>|null> the site's shortcodes, by the address asked */
+    private array $codes = [];
+
     /** Seconds to wait for one request that may not wait as long as the others, or null. */
     private ?int $wait = null;
 
@@ -219,6 +222,47 @@ final class ContentBridge
     }
 
     /**
+     * The shortcodes registered where the page is shown, or null when the site did not say. Asked
+     * as a visitor would load that page: a plugin may register one for visitors only, or on one
+     * page only. The answer is kept for each address, and so is a failure to get one.
+     *
+     * @param string $page the address of the page being changed; '' for the front of the site
+     * @return list<string>|null
+     */
+    public function shortcodes(string $page = ''): ?array
+    {
+        $front = str_replace('wp-admin/admin-post.php?action=wgl_content', '?wgl_codes=1', $this->endpoint);
+
+        if ($front === $this->endpoint) {
+            return null;
+        }
+
+        if ($page !== '') {
+            // The signed question goes to this website only.
+            if (!str_starts_with($page, explode('?', $front)[0])) {
+                return null;
+            }
+
+            $page = explode('#', $page)[0];
+            $front = $page . (str_contains($page, '?') ? '&' : '?') . 'wgl_codes=1';
+        }
+
+        if (!array_key_exists($front, $this->codes)) {
+            try {
+                $given = $this->call('codes', [], $front)['codes'] ?? null;
+            } catch (RuntimeException) {
+                $given = null;
+            }
+
+            // A list with anything but names in it was not read, and is not "no shortcodes".
+            $this->codes[$front] = is_array($given) && array_is_list($given)
+                && array_filter($given, static fn (mixed $code): bool => !is_string($code) || $code === '') === [] ? $given : null;
+        }
+
+        return $this->codes[$front];
+    }
+
+    /**
      * Write a field, only if it still is what the change was made from.
      *
      * @return string The new value's SHA-256, as the CMS stored it.
@@ -230,26 +274,182 @@ final class ContentBridge
             throw new RuntimeException('That page content is too long to write.');
         }
 
-        // Where a lost answer is settled by one more reading: what a person chose for a product by
-        // hand, and the words only a plan or a person's own box writes.
-        $chosen = preg_match('#^(?:product/[1-9][0-9]{0,18}/(?:category|picture|excerpt|search_title|search_description)|attachment/[1-9][0-9]{0,18}/alt)$#D', $ref) === 1;
+        $chosen = self::chosen($ref);
+        $wait = $this->wait;
+
+        // Copies of a large photograph take far longer to make than words take to save.
+        if (str_ends_with($ref, '/weight')) {
+            $this->wait = max($this->timeout, 90);
+        }
 
         try {
             $answer = $this->call('write', ['ref' => $ref, 'expect' => $expectSha, 'value' => $value]);
         } catch (RuntimeException $e) {
             if ($chosen && $e->getCode() === self::LOST) {
+                $this->wait = $wait;
+
                 return $this->chosenAfterLostAnswer($ref, $expectSha, $value);
             }
 
             throw $e;
+        } finally {
+            $this->wait = $wait;
         }
 
-        $sha = is_string($answer['sha'] ?? null) ? $answer['sha'] : '';
+        return $this->judgedSha($ref, $expectSha, $value, is_string($answer['sha'] ?? null) ? $answer['sha'] : '');
+    }
 
-        if ($chosen && $sha !== hash('sha256', $value)) {
+    /**
+     * Where a doubtful answer is settled by one more reading: what a person chose for a product by hand, and the
+     * words only a plan or a person's own box writes.
+     */
+    private static function chosen(string $ref): bool
+    {
+        return preg_match('#^(?:product/[1-9][0-9]{0,18}/(?:category|picture|excerpt|search_title|search_description)|attachment/[1-9][0-9]{0,18}/(?:alt|weight)|(?:product_cat|category)/[1-9][0-9]{0,18}/name)$#D', $ref) === 1;
+    }
+
+    /** What the website answered for one save, one at a time or among several. */
+    private function judgedSha(string $ref, string $expectSha, string $value, string $sha): string
+    {
+        if (self::chosen($ref) && $sha !== hash('sha256', $value)) {
             return $this->chosenAfterLostAnswer($ref, $expectSha, $value);
         }
 
+        return self::savedSha($sha, $expectSha, $value);
+    }
+
+    /**
+     * Several fields written in as few loads of the website as they fit into, each judged as write() judges one. They are
+     * saved in the order given, and the first that is not saved stops the rest. A load that gives no whole answer is
+     * settled by one reading of its things, never by writing again.
+     *
+     * @param list<array{ref: string, expect: string, value: string}> $writes
+     * @return array{saved: list<int>, failed: array{0: int, 1: RuntimeException}|null}|null which were saved and which
+     *                stopped it, by place in $writes; null when the website cannot do this, and nothing was written
+     */
+    public function writeMany(array $writes): ?array
+    {
+        $loads = [];
+        $bytes = 0;
+
+        foreach ($writes as $place => $write) {
+            $size = strlen($write['value']);
+
+            if ($size > self::MAX_VALUE_BYTES) {
+                return null;
+            }
+
+            if ($loads === [] || count($loads[count($loads) - 1]) >= 15 || $bytes + $size > 1_000_000) {
+                $loads[] = [];
+                $bytes = 0;
+            }
+
+            $loads[count($loads) - 1][$place] = $write;
+            $bytes += $size;
+        }
+
+        $saved = [];
+
+        foreach ($loads as $load) {
+            $wait = $this->wait;
+            // A load that saves several things is given longer than one save: a slow site would never confirm it.
+            $this->wait = $this->timeout + 3 * count($load);
+
+            try {
+                $answer = $this->call('writes', ['writes' => array_values($load)]);
+            } catch (RuntimeException $e) {
+                // A whole refusal means the website wrote none of this load: an older plugin, or too much at once.
+                if ($saved === [] && !$e instanceof ContentUnsure && $e->getCode() !== self::LOST) {
+                    return null;
+                }
+
+                $answer = [];
+            } finally {
+                $this->wait = $wait;
+            }
+
+            $items = is_array($answer['items'] ?? null) ? array_values($answer['items']) : [];
+            $unknown = [];
+            $stopped = null;
+            $at = 0;
+
+            foreach ($load as $place => $write) {
+                $item = is_array($items[$at] ?? null) && ($items[$at]['ref'] ?? null) === $write['ref'] ? $items[$at] : null;
+                $at++;
+
+                if ($item === null) {
+                    $unknown[$place] = $write;
+
+                    continue;
+                }
+
+                try {
+                    self::accept((int) ($item['status'] ?? 0), ['ok' => ($item['status'] ?? 0) === 200] + $item);
+                    $this->judgedSha($write['ref'], $write['expect'], $write['value'], is_string($item['sha'] ?? null) ? $item['sha'] : '');
+                    $saved[] = $place;
+                } catch (RuntimeException $e) {
+                    // The website may have gone on to save later ones: they are still looked at.
+                    $stopped ??= [$place, $e];
+                }
+            }
+
+            if ($stopped !== null) {
+                return ['saved' => $saved, 'failed' => $stopped];
+            }
+
+            if ($unknown !== []) {
+                $read = $this->readAfterLostAnswer($unknown, $saved);
+
+                if ($read['failed'] !== null) {
+                    return $read;
+                }
+
+                // Every one of them is there, so the next load is still to be sent.
+                $saved = $read['saved'];
+            }
+        }
+
+        return ['saved' => $saved, 'failed' => null];
+    }
+
+    /**
+     * Writes with no answer: the website is read once. Only a thing that shows the new words is saved. One that does
+     * not may be saved yet, so it is "not confirmed" and never "not saved".
+     *
+     * @param non-empty-array<int, array{ref: string, expect: string, value: string}> $unknown
+     * @param list<int> $saved
+     * @return array{saved: list<int>, failed: array{0: int, 1: RuntimeException}|null}
+     */
+    private function readAfterLostAnswer(array $unknown, array $saved): array
+    {
+        $now = $this->readMany(array_values(array_column($unknown, 'ref')));
+        $first = null;
+        // A website that does not answer one reading is not asked again: each wait would be a long one.
+        $silent = false;
+
+        foreach ($unknown as $place => $write) {
+            try {
+                $sha = isset($now[$write['ref']]) ? $now[$write['ref']]['sha'] : ($silent ? '' : $this->read($write['ref'])['sha']);
+            } catch (RuntimeException $e) {
+                $silent = $e->getCode() === self::LOST;
+                $sha = '';
+            }
+
+            if ($sha === hash('sha256', $write['value'])) {
+                $saved[] = $place;
+            } else {
+                $first ??= $place;
+            }
+        }
+
+        return ['saved' => $saved, 'failed' => $first === null ? null : [$first, new ContentUnsure(
+            'The website did not confirm that this was saved. Look at your site before you try again.'
+        )]];
+    }
+
+    /** The website's word that a field is saved, or why not. */
+    private static function savedSha(string $sha, string $expectSha, string $value): string
+    {
         if (preg_match('/^[0-9a-f]{64}$/D', $sha) !== 1) {
             throw new RuntimeException('The website did not confirm the page content was saved.');
         }
@@ -281,8 +481,13 @@ final class ContentBridge
             return $now;
         }
 
+        // Making a picture's copies can take a while, and it may finish yet.
+        if (str_ends_with($ref, '/weight')) {
+            throw new ContentUnsure('The website did not confirm that the picture was changed. Wait a minute and look at the page before you try again.');
+        }
+
         // Still the old one: the website may be saving yet, so this is not "nothing happened".
-        if (preg_match('#/(?:excerpt|search_title|search_description|alt)$#D', $ref) === 1) {
+        if (preg_match('#/(?:excerpt|search_title|search_description|alt|name)$#D', $ref) === 1) {
             throw new ContentUnsure('The website did not confirm that the words were saved. Look at the page before you try again.');
         }
 
@@ -342,7 +547,18 @@ final class ContentBridge
                     }
                 }
 
-                $items[] = [
+                // Its pictures with no description of their own: each address, and the number its class gives.
+                $bare = [];
+
+                foreach (array_slice(is_array($row['bare'] ?? null) ? $row['bare'] : [], 0, 100) as $tag) {
+                    if (is_array($tag) && $text($tag['src'] ?? '', 500) !== '') {
+                        $bare[] = ['src' => $text($tag['src'], 500), 'id' => max(0, (int) ($tag['id'] ?? 0))];
+                    }
+                }
+
+                // Only a post comes with the day it was published.
+                $date = $text($row['date'] ?? '', 10);
+                $items[] = ($bare === [] ? [] : ['bare' => $bare]) + ($date !== '' ? ['date' => $date] : []) + [
                     'ref' => $ref, 'type' => $type, 'id' => $row['id'], 'title' => $text($row['title'] ?? '', 200), 'url' => $address($row['url'] ?? ''),
                     'words' => $text($row['words'] ?? '', 1200), 'length' => max(0, (int) ($row['length'] ?? 0)), 'hash' => $text($row['hash'] ?? '', 32), 'excerpt' => $text($row['excerpt'] ?? '', 1200),
                     'search_title' => $text($row['search_title'] ?? '', 500), 'search_description' => $text($row['search_description'] ?? '', 500),
@@ -426,17 +642,33 @@ final class ContentBridge
         return is_string($answer['url'] ?? null) && preg_match('#^https?://#i', $answer['url']) === 1 ? mb_substr($answer['url'], 0, 500) : '';
     }
 
+    /** Whether the website gave no answer that can be read: what was asked may be done, or be done yet. */
+    public static function unanswered(RuntimeException $e): bool
+    {
+        return $e->getCode() === self::LOST;
+    }
+
     /** @param array<string, string> $hold Bin a draft Webgentic made, if nobody edited it since. */
     public function discard(string $ref, array $hold): void
     {
         $this->call('discard', ['ref' => $ref, 'hold' => $hold]);
     }
 
+    /** @param array<string, string> $hold A draft Webgentic made goes to the CMS's bin, if nobody edited it since. */
+    public function remove(string $ref, array $hold): void
+    {
+        $this->call('remove', ['ref' => $ref, 'hold' => $hold]);
+    }
+
     /**
      * The published pages and posts with their words, the last changed first. `search` says that
      * each can keep a search title and description of its own.
      *
-     * @return array{items: list<array{ref: string, type: string, id: int, field: string, title: string, url: string, value: string, sha: string, builder: string, shows: string, by: string}>, more: bool, search: bool}
+     * `menus` are those a block theme keeps as content (an older plugin sends none); one that
+     * holds a page list says its entries in `listed`. `classic` says the site has menus of the
+     * older kind, which cannot be written here.
+     *
+     * @return array{items: list<array{ref: string, type: string, id: int, field: string, title: string, url: string, value: string, sha: string, builder: string, shows: string, by: string}>, more: bool, search: bool, menus: list<array<string, mixed>>, classic: bool}
      */
     public function pages(): array
     {
@@ -446,7 +678,13 @@ final class ContentBridge
             is_array($answer['items'] ?? null) ? array_slice(array_values($answer['items']), 0, 100) : []
         );
 
-        return ['items' => array_values(array_filter($items)), 'more' => ($answer['more'] ?? false) === true, 'search' => ($answer['search'] ?? false) === true];
+        $menus = array_map(
+            static fn (mixed $item): ?array => is_array($item) ? self::item($item) : null,
+            is_array($answer['menus'] ?? null) ? array_slice(array_values($answer['menus']), 0, 10) : []
+        );
+
+        return ['items' => array_values(array_filter($items)), 'more' => ($answer['more'] ?? false) === true, 'search' => ($answer['search'] ?? false) === true,
+            'menus' => array_values(array_filter($menus)), 'classic' => ($answer['classic'] ?? false) === true];
     }
 
     /**
@@ -657,8 +895,10 @@ final class ContentBridge
         $ref = is_string($item['ref'] ?? null) ? $item['ref'] : '';
 
         if (
-            preg_match('#^([a-z_]{1,30})/([1-9][0-9]{0,18})/(content|title|excerpt|status|search_title|search_description|category|picture|alt)$#D', $ref, $m) !== 1
+            preg_match('#^([a-z_]{1,30})/([1-9][0-9]{0,18})/(content|title|excerpt|status|search_title|search_description|category|picture|alt|weight|name)$#D', $ref, $m) !== 1
             || !is_string($item['value'] ?? null)
+            // A name is a category's: everything else that has one calls it a title.
+            || ($m[3] === 'name' && !in_array($m[1], ['product_cat', 'category'], true))
         ) {
             return null;
         }
@@ -670,7 +910,13 @@ final class ContentBridge
         // A value picked from a list comes with the list: "12: Tables".
         $choose = is_array($item['choose'] ?? null) ? array_values(array_filter(array_slice($item['choose'], 0, 500), 'is_string')) : [];
 
-        return ($choose === [] ? [] : ['choose' => array_map(static fn (string $one): string => mb_substr($one, 0, 220), $choose)]) + [
+        // A menu's page list, written out as links: what the AI edits in place of the list.
+        $listed = $m[1] === 'wp_navigation' && is_string($item['listed'] ?? null) && strlen($item['listed']) <= self::MAX_VALUE_BYTES
+            ? ['listed' => $item['listed']] : [];
+
+        $weight = $m[3] === 'weight' ? ['bytes' => max(0, (int) ($item['bytes'] ?? 0)), 'printed' => max(0, (int) ($item['printed'] ?? 0))] : [];
+
+        return $weight + $listed + ($choose === [] ? [] : ['choose' => array_map(static fn (string $one): string => mb_substr($one, 0, 220), $choose)]) + [
             'ref' => $ref,
             'type' => $m[1],
             'id' => (int) $m[2],
@@ -707,7 +953,7 @@ final class ContentBridge
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
-    private function call(string $op, array $data): array
+    private function call(string $op, array $data, ?string $at = null): array
     {
         $body = (string) json_encode(
             ['op' => $op, 'ts' => time(), 'nonce' => bin2hex(random_bytes(16))] + $data,
@@ -717,22 +963,34 @@ final class ContentBridge
             'Content-Type' => 'application/json',
             'X-Webgentic-Signature' => 'sha256=' . hash_hmac('sha256', $body, $this->secret),
         ];
-        $response = ($this->transport)($this->endpoint, $body, $headers);
+        $response = ($this->transport)($at ?? $this->endpoint, $body, $headers);
         $answer = json_decode($response['body'], true);
         $answer = is_array($answer) ? $answer : [];
+        self::accept($response['status'], $answer);
+
+        return $answer;
+    }
+
+    /**
+     * Throw what an answer, to a request or to one thing of it, says went wrong.
+     *
+     * @param array<string, mixed> $answer
+     */
+    private static function accept(int $status, array $answer): void
+    {
         // The plugin always says ok or why not. "used" is a request sent twice on its way: the first may have worked.
         $refused = ($answer['ok'] ?? null) === false && is_string($answer['error'] ?? null) && $answer['error'] !== 'used';
         $code = $refused ? 0 : self::LOST;
 
-        if ($refused && ($response['status'] === 422 || ($answer['item'] ?? false) === true || in_array($answer['error'], ['no such page content', 'made with a page builder', 'not saved'], true))) {
+        if ($refused && ($status === 422 || ($answer['item'] ?? false) === true || in_array($answer['error'], ['no such page content', 'made with a page builder', 'not saved'], true))) {
             $code = self::ITEM;
         }
 
-        if ($response['status'] === 409) {
+        if ($status === 409) {
             throw new ContentConflict('The page was changed on the website since this change was made.', $code);
         }
 
-        if ($response['status'] !== 200 || ($answer['ok'] ?? false) !== true) {
+        if ($status !== 200 || ($answer['ok'] ?? false) !== true) {
             $why = is_string($answer['error'] ?? null) ? mb_substr($answer['error'], 0, 200) : '';
 
             if (($answer['unsure'] ?? false) === true) {
@@ -740,14 +998,12 @@ final class ContentBridge
             }
 
             throw new RuntimeException(
-                $response['status'] === 0
+                $status === 0
                     ? 'The website did not answer the request for its page content.'
-                    : 'The website refused the request for its page content (HTTP ' . $response['status'] . ($why !== '' ? ': ' . $why : '') . ').',
+                    : 'The website refused the request for its page content (HTTP ' . $status . ($why !== '' ? ': ' . $why : '') . ').',
                 $code
             );
         }
-
-        return $answer;
     }
 
     /**

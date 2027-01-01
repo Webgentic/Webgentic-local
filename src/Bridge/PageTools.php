@@ -104,6 +104,21 @@ trait PageTools
                     . ($hereName === $name ? ' <- the page the owner is on' : '') . "\n";
             }
 
+            $menus = '';
+
+            foreach ($pages['menus'] ?? [] as $item) {
+                $name = $item['type'] . '-' . $item['id'] . '.html';
+
+                if (@file_put_contents($dir . '/' . $name, $item['listed'] ?? $item['value']) === false) {
+                    continue;
+                }
+
+                $names[$name] = self::shortText($item['title'], 80);
+                $menus .= '- ' . $name . ': ' . $cms . ':' . $item['type'] . '/' . $item['id'] . '/content, "'
+                    . str_replace('"', "'", self::shortText($item['title'], 80)) . '"'
+                    . (isset($item['listed']) ? ' (it lists every page by itself; the copy holds the same entries as links)' : '') . "\n";
+            }
+
             $product = $phase === Sandbox::PHASE_PLAN ? $this->productForTurn($bridge, $dir, self::productOn($context), $conversationId, $names) : '';
             $files = $phase === Sandbox::PHASE_PLAN ? [] : $this->workingPages((int) $changeId);
             $names += $this->productNames($bridge, $files);
@@ -114,7 +129,8 @@ trait PageTools
         }
 
         return ['dir' => $dir, 'names' => $names, 'here' => $hereName, 'files' => $files, 'block' => $phase === Sandbox::PHASE_PLAN
-            ? $this->pagesPlanBlock(str_replace('\\', '/', $dir), $lines, $pages['more'], $pages['search']) . $product
+            ? $this->pagesPlanBlock(str_replace('\\', '/', $dir), $lines, $pages['more'], $pages['search'])
+                . $this->menusBlock($menus, $pages['classic'] ?? false) . $product
             : $this->pagesEditBlock((int) $changeId)];
     }
 
@@ -311,6 +327,19 @@ trait PageTools
             . "\n";
     }
 
+    /** The site's menus: what they are, and that a theme file is not the way to change one. */
+    private function menusBlock(string $lines, bool $classic): string
+    {
+        $label = $this->adapter->label();
+
+        return ($lines === '' ? '' : "The site's menus are in {$label}'s database too, the newest first (a header that names none shows that one). "
+            . "Their copies are in the same folder:\n" . $lines
+            . "To reorder, rename, add or take out an entry of a menu, list the menu under FILES and change the menu itself. "
+            . "Never change how a menu shows with code or styles in a theme file: its entries stay wrong where the owner edits them.\n\n")
+            . ($classic ? "The site also has menus kept under Appearance, Menus. Those cannot be changed here. When the request is about "
+                . "one of those, say so and say that it is changed under Appearance, Menus in {$label}; do not imitate the change with code.\n\n" : '');
+    }
+
     /** The characters a reader sees in a page's or a product's words: the AI cannot count them itself. */
     private static function wordsLength(string $html): int
     {
@@ -327,7 +356,9 @@ trait PageTools
 
         foreach ($this->db->select('SELECT ref, label, before_value FROM change_content WHERE change_id = ? ORDER BY id', [$changeId]) as $row) {
             $lines .= '- ' . self::PAGES_DIR . '/' . self::pageFile((string) $row['ref']) . ' is ' . $row['label']
-                . (str_ends_with((string) $row['ref'], '/content') ? ' (' . self::wordsLength((string) $row['before_value']) . ' characters of words before this change)' : '') . "\n";
+                . (str_ends_with((string) $row['ref'], '/content') ? ' (' . self::wordsLength((string) $row['before_value']) . ' characters of words before this change)' : '')
+                // A post the draft takes off: one word, and no words of the post.
+                . (str_ends_with((string) $row['ref'], '/status') ? ': it holds one word. Leave draft to take the post off the site, write publish to leave it on the site' : '') . "\n";
             $products += str_starts_with((string) $row['ref'], 'product/') ? 1 : 0;
             $all++;
         }
@@ -364,6 +395,16 @@ trait PageTools
             . $this->formsBlock()
             . "A new page's file starts with the line \"Title: the title of the page\", then an empty line, then its content. Do "
             . "not repeat the title as a heading in the content. A title file holds one line of plain text.\n"
+            . "A new page or post states as the business's own terms only what the owner or the site has said. An answer to your "
+            . "question settles what the owner answered and no more: a remedy, condition, limit or example that only your question "
+            . "or you supplied stays out of the words, and your paragraph says what is still open.\n"
+            . "At Publish a new page goes live and a new post stays a draft that visitors do not see. Before Publish everything "
+            . "is a draft anyway: that is never a reason for a Status line, and a new page is not to be called one that stays "
+            . "a draft. Only when the owner's own words ask for otherwise (a post to be live now, a page to stay hidden after "
+            . "Publish), put the line \"Status: live\" or \"Status: draft\" "
+            . "directly under the Title line. For each new item that stays a draft, say so in its CHANGES line (\"saved as a "
+            . "draft, not shown to visitors\"), and say in your paragraph where in {$this->adapter->label()} the drafts are "
+            . "(for posts: Posts, then Drafts).\n"
             . "To show an attached picture (A1) in a page, write it as this block and it is added to the media library: "
             . '<!-- wp:image {"id":"A1"} --><figure class="wp-block-image"><img src="attachment:A1" alt="what it shows" class="wp-image-A1"/></figure><!-- /wp:image -->'
             . "\n\n" . $product;
@@ -440,7 +481,7 @@ trait PageTools
     {
         [$type, $id, $field] = explode('/', $ref) + ['', '', ''];
 
-        return $type . '-' . $id . (['title' => '-title.txt', 'search_title' => '-search-title.txt', 'search_description' => '-search-description.txt'][$field] ?? '.html');
+        return $type . '-' . $id . (['title' => '-title.txt', 'search_title' => '-search-title.txt', 'search_description' => '-search-description.txt', 'name' => '-name.txt', 'status' => '-status.txt'][$field] ?? '.html');
     }
 
     /**
@@ -459,6 +500,11 @@ trait PageTools
         foreach ($paths as $path) {
             if (preg_match('#^' . $cms . ':(?!product/[0-9]+/search_)(page|post|product)/([1-9][0-9]{0,18})(?:/(content|title|search_title|search_description))?$#D', $path, $m) === 1) {
                 $refs[] = $m[1] . '/' . $m[2] . '/' . ($m[3] ?? 'content');
+            } elseif (preg_match('#^' . $cms . ':(wp_navigation/[1-9][0-9]{0,18})(?:/content)?$#D', $path, $m) === 1) {
+                // A menu's entries, never its name or anything else of it.
+                $refs[] = $m[1] . '/content';
+            } elseif (preg_match('#^' . $cms . ':((?:product_cat|category)/[1-9][0-9]{0,18}/name)$#D', $path, $m) === 1) {
+                $refs[] = $m[1];
             } elseif ($revision && preg_match('#^' . $cms . ':(?:page|post)/[1-9][0-9]{0,18}/status$#D', $path) === 1) {
                 // A correction of a new page: stagePages() carries the draft over by itself.
                 continue;
@@ -516,7 +562,9 @@ trait PageTools
         foreach ($earlier as $row) {
             if ((string) $row['made'] !== '') {
                 $name = 'new-' . explode('/', (string) $row['ref'])[0] . '-' . explode('/', (string) $row['ref'])[1] . '.html';
-                $this->writePage($stage, $name, 'Title: ' . $row['after_value']);
+                $parts = explode("\n\n", (string) $row['after_value'], 2);
+                // As it was: live at Publish, or kept as a draft.
+                $this->writePage($stage, $name, 'Title: ' . $parts[0] . "\nStatus: " . ($row['made'] === 'keep' ? 'draft' : 'live') . "\n\n" . ($parts[1] ?? ''));
                 $new[] = $name;
                 continue;
             }
@@ -558,7 +606,8 @@ trait PageTools
             }
 
             $this->insertContent($changeId, $ref, $item + ['now' => $item['value']]);
-            $this->writePage($stage, self::pageFile($ref), $item['value']);
+            // A menu's page list is handed over as the links it shows, to be edited one by one.
+            $this->writePage($stage, self::pageFile($ref), $item['listed'] ?? $item['value']);
         }
 
         $this->db->execute('UPDATE changes SET page_plan = ? WHERE id = ?', [implode("\n", array_unique($new)), $changeId]);
@@ -819,9 +868,18 @@ trait PageTools
         foreach ($copies as $row) {
             $text = $stage->readPage(self::PAGES_DIR . '/' . self::pageFile((string) $row['ref']));
             $before = (string) $row['before_value'];
-            $title = str_ends_with((string) $row['ref'], '/title');
+            // A title, or a category's name: one line of plain words.
+            $title = preg_match('#/(title|name)$#D', (string) $row['ref']) === 1;
+            $status = str_ends_with((string) $row['ref'], '/status');
+            $text = $status && $text !== null ? trim($text) : $text;
             $search = preg_match('#/search_(title|description)$#D', (string) $row['ref'], $kept) === 1 ? ($kept[1] === 'title' ? 200 : 500) : 0;
             $text = $text === null ? $before : ($title || $search > 0 ? self::oneLine($text, $search ?: 200) : $text);
+
+            // A page list written out and left as it was is not a change either.
+            if (str_starts_with((string) $row['ref'], 'wp_navigation/') && $text !== $before) {
+                $listed = $this->listedMenu((string) $row['ref']);
+                $text = $listed !== null && trim($text) === trim($listed) ? $before : $text;
+            }
 
             // An editor's last newline is not a change.
             if ($text === $before || $text === $before . "\n") {
@@ -829,8 +887,10 @@ trait PageTools
                 continue;
             }
 
-            $problem = $search > 0 ? (strpbrk($text, '<>') !== false ? 'it is not plain words' : null) : ($title ? ($text === '' || strpbrk($text, '<>[') !== false ? 'its title is not plain words' : null)
-                : PageMarkup::problem($before, self::withoutPictures($text), str_starts_with((string) $row['ref'], 'product/') ? [] : $forms));
+            // "publish" is how the post is already, so only "draft" gets this far as a change.
+            $problem = $status ? ($text === 'draft' ? null : 'its file may only say draft or publish')
+                : ($search > 0 ? (strpbrk($text, '<>') !== false ? 'it is not plain words' : null) : ($title ? ($text === '' || strpbrk($text, '<>[') !== false ? 'its title is not plain words' : null)
+                    : PageMarkup::problem($before, self::withoutPictures($text), str_starts_with((string) $row['ref'], 'product/') ? [] : $forms, true)));
 
             if ($problem !== null) {
                 return self::pageRefusal((string) $row['label'], $problem);
@@ -851,14 +911,32 @@ trait PageTools
             }
 
             $title = self::oneLine(html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8'), 200);
-            $content = trim($m[2]) . "\n";
-            $problem = PageMarkup::problem('', self::withoutPictures($content), $forms);
+            $body = $m[2];
+            // A page goes live at Publish and a post stays a draft, unless its file says otherwise.
+            $live = $type[1] === 'page';
+
+            // Only the line directly under the title: further down it is the page's own words. After
+            // blank lines, an exact one still counts where it cannot put on show what was meant to wait.
+            if (preg_match('/^((?:[ \t]*\r?\n)*)[ \t]*Status:[ \t]*([^\r\n]*?)[ \t]*(?:\r?\n|$)(.*)$/siD', $body, $said) === 1) {
+                $word = strtolower($said[2]);
+
+                if ($said[1] === '' && !in_array($word, ['live', 'draft'], true)) {
+                    return self::pageRefusal('“' . $title . '” ' . $type[1], 'its Status line is neither live nor draft');
+                }
+
+                if ($said[1] === '' || $word === 'draft' || ($word === 'live' && $live)) {
+                    [$live, $body] = [$word === 'live', $said[3]];
+                }
+            }
+
+            $content = trim($body) . "\n";
+            $problem = PageMarkup::problem('', self::withoutPictures($content), $forms, true);
 
             if ($problem !== null) {
                 return self::pageRefusal('“' . $title . '” ' . $type[1], $problem);
             }
 
-            $new[] = [$type[1], $title, $content];
+            $new[] = [$type[1], $title, $content, $live];
         }
 
         // No password or key leaves for the CMS, not even in a draft.
@@ -884,8 +962,8 @@ trait PageTools
                 $this->db->execute('UPDATE change_content SET after_value = ?, after_sha = ? WHERE id = ?', [$text, hash('sha256', $text), (int) $row['id']]);
             }
 
-            foreach ($new as [$type, $title, $content]) {
-                $this->makeDraft($bridge, $changeId, $type, $title, $this->placePictures($bridge, $changeId, $content));
+            foreach ($new as [$type, $title, $content, $live]) {
+                $this->makeDraft($bridge, $changeId, $type, $title, $this->placePictures($bridge, $changeId, $content), $live);
             }
         } catch (RuntimeException $e) {
             $this->dropMade($changeId);
@@ -894,6 +972,16 @@ trait PageTools
         }
 
         return null;
+    }
+
+    /** A menu's page list as links, as the site says it now; null when it cannot be said. */
+    private function listedMenu(string $ref): ?string
+    {
+        try {
+            return $this->contentBridge()?->read($ref)['listed'] ?? null;
+        } catch (RuntimeException $e) {
+            return null;
+        }
     }
 
     private static function pageRefusal(string $label, string $problem): string
@@ -992,12 +1080,10 @@ trait PageTools
         $placed = [];
         $values = implode("\n", array_column($rows, 'after_value'));
         // The words of a new page are in its draft, not in the change.
-        $drafts = in_array('publish', array_column($rows, 'made'), true);
+        $drafts = array_intersect(['publish', 'keep'], array_column($rows, 'made')) !== [];
 
         foreach ($this->db->select("SELECT id, media_id, url, kept FROM change_media WHERE change_id = ? AND kept <> ''", [$changeId]) as $row) {
-            // By its name, in any size of it, or by its number: [gallery ids="106"].
-            $name = (string) preg_replace('/(?:-scaled|-rotated)?\.[^.]+$/', '', basename((string) $row['url']));
-            $shown = ($name !== '' && str_contains($values, $name)) || preg_match('/(?<!\d)' . (int) $row['media_id'] . '(?!\d)/', $values) === 1;
+            $shown = self::namesPicture($values, $row);
 
             if (!$shown && !$drafts) {
                 continue;
@@ -1015,6 +1101,18 @@ trait PageTools
         }
 
         return $placed;
+    }
+
+    /**
+     * Whether words show a picture: by its name, in any size of it, or by its number: [gallery ids="106"].
+     *
+     * @param array<string, mixed> $picture of change_media
+     */
+    private static function namesPicture(string $words, array $picture): bool
+    {
+        $name = (string) preg_replace('/(?:-scaled|-rotated)?\.[^.]+$/', '', basename((string) $picture['url']));
+
+        return ($name !== '' && str_contains($words, $name)) || preg_match('/(?<!\d)' . (int) $picture['media_id'] . '(?!\d)/', $words) === 1;
     }
 
     /** @param list<array<string, mixed>> $placed */
@@ -1041,7 +1139,7 @@ trait PageTools
     // ------------------------------------------------------ drafts and rows --
 
     /** A new page in the CMS, as a draft, and the row that publishes it with the change. */
-    private function makeDraft(ContentBridge $bridge, int $changeId, string $type, string $title, string $content): void
+    private function makeDraft(ContentBridge $bridge, int $changeId, string $type, string $title, string $content, bool $live): void
     {
         $author = (string) ($this->db->selectOne(
             'SELECT u.email FROM changes c JOIN conversations v ON v.id = c.conversation_id JOIN users u ON u.id = v.user_id WHERE c.id = ?',
@@ -1050,7 +1148,7 @@ trait PageTools
         $draft = $bridge->create($type, $title, $content, $author);
         $this->insertContent($changeId, $draft['ref'], [
             'type' => $type, 'title' => $draft['title'], 'field' => 'status', 'url' => $draft['url'],
-            'value' => '', 'now' => $draft['words'] . "\n\n" . $draft['content'], 'made' => 'publish',
+            'value' => '', 'now' => $draft['words'] . "\n\n" . $draft['content'], 'made' => $live ? 'publish' : 'keep',
             'hold' => (string) json_encode(['title' => hash('sha256', $draft['words']), 'content' => hash('sha256', $draft['content'])]),
         ]);
     }
@@ -1064,7 +1162,8 @@ trait PageTools
     private function insertContent(int $changeId, string $ref, array $item): void
     {
         $made = (string) ($item['made'] ?? '');
-        $states = ['publish' => ['draft', 'publish'], 'draft' => ['publish', 'draft']][$made] ?? [(string) $item['value'], (string) $item['now']];
+        $states = ['publish' => ['draft', 'publish'], 'draft' => ['publish', 'draft'], 'keep' => ['', 'draft'], 'unkeep' => ['', 'draft']][$made]
+            ?? [(string) $item['value'], (string) $item['now']];
         $this->db->execute(
             'INSERT INTO change_content
                 (change_id, cms, ref, path, label, url, before_value, after_value, before_sha, after_sha, shown, made, hold)
@@ -1078,34 +1177,271 @@ trait PageTools
         );
     }
 
-    /** Write one piece of a change's page content: forward when it is published, back when it is undone. */
-    private function putContent(ContentBridge $bridge, array $row, bool $forward): void
+    /**
+     * Write one piece of a change's page content: forward when it is published, back when it is undone.
+     * $row is brought up to date when a page that Undo had removed is made again.
+     *
+     * @param array<string, mixed> $row
+     * @return bool false: the page stood as wanted already, so nothing was written and there is
+     *              nothing to put back if the press stops further on
+     */
+    private function putContent(ContentBridge $bridge, array &$row, bool $forward): bool
     {
         $made = (string) ($row['made'] ?? '');
 
         if ($made === '') {
-            $bridge->write(
-                (string) $row['ref'],
-                (string) $row[$forward ? 'before_sha' : 'after_sha'],
-                (string) $row[$forward ? 'after_value' : 'before_value']
-            );
+            try {
+                $bridge->write(
+                    (string) $row['ref'],
+                    (string) $row[$forward ? 'before_sha' : 'after_sha'],
+                    (string) $row[$forward ? 'after_value' : 'before_value']
+                );
+            } catch (ContentConflict $e) {
+                // A post taken off that the owner has put back by hand: Undo has nothing to write.
+                if ($forward || !str_ends_with((string) $row['ref'], '/status') || !self::pageStands($bridge, (string) $row['ref'], (string) $row['before_value'])) {
+                    throw $e;
+                }
 
-            return;
+                return false;
+            }
+
+            return true;
         }
 
-        $publish = ($made === 'publish') === $forward;
         $hold = json_decode((string) $row['hold'], true);
-        $url = $bridge->setStatus(
-            (string) $row['ref'],
-            $publish ? 'draft' : 'publish',
-            $publish ? 'publish' : 'draft',
-            // Taking a page off loses nothing, so an edit made since does not stop it.
-            $publish && is_array($hold) ? $hold : []
-        );
+        $hold = is_array($hold) ? $hold : [];
+
+        if (($hold['gone'] ?? false) === true) {
+            [$hold, $now] = $this->makeAgain($bridge, $row);
+
+            // Put back from the bin and made live by hand: what Publish wants is there already.
+            if ($now === 'publish') {
+                return false;
+            }
+        }
+
+        // A post kept as a draft is only looked at, when it is published. The owner may have put it
+        // live since, and Undo has nothing to write: removeMade() takes what nobody touched.
+        $kept = $made === 'keep' || $made === 'unkeep';
+
+        if ($kept && !($made === 'keep' && $forward)) {
+            return true;
+        }
+
+        $publish = !$kept && ($made === 'publish') === $forward;
+        // Only what puts it in front of someone as reviewed is held to the reviewed words: taking
+        // a page off loses nothing, so an edit made since does not stop it.
+        try {
+            $url = $bridge->setStatus(
+                (string) $row['ref'],
+                $kept || $publish ? 'draft' : 'publish',
+                $publish ? 'publish' : 'draft',
+                $kept || $publish ? $hold : []
+            );
+        } catch (RuntimeException $e) {
+            // Taken off or binned by hand since: there is nothing left to take off.
+            if (!$kept && !$publish && (self::pageGone($bridge, (string) $row['ref'], $e) || ($e instanceof ContentConflict && self::pageStands($bridge, (string) $row['ref'], 'draft')))) {
+                return false;
+            }
+
+            // Live already, with the reviewed words: a save that answered late, or the owner's own press.
+            if (!$publish || !($e instanceof ContentConflict) || !self::pageStands($bridge, (string) $row['ref'], 'publish', $hold)) {
+                throw $e;
+            }
+
+            return false;
+        }
 
         if ($url !== '') {
             $this->db->execute('UPDATE change_content SET url = ? WHERE id = ?', [$url, (int) $row['id']]);
         }
+
+        return true;
+    }
+
+    /**
+     * Whether the website reads this page as draft or published, and with the held words if given.
+     *
+     * @param array<string, mixed> $hold
+     */
+    private static function pageStands(ContentBridge $bridge, string $ref, string $status, array $hold = []): bool
+    {
+        $base = substr($ref, 0, (int) strrpos($ref, '/'));
+
+        try {
+            if ($bridge->read($ref)['value'] !== $status) {
+                return false;
+            }
+
+            foreach ($hold === [] ? [] : ['title', 'content'] as $field) {
+                if (hash('sha256', $bridge->read($base . '/' . $field)['value']) !== ($hold[$field] ?? '')) {
+                    return false;
+                }
+            }
+        } catch (RuntimeException $e) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /** Whether a page is not on the website any more: in the bin, or deleted. No answer is not that. */
+    private static function pageGone(ContentBridge $bridge, string $ref, RuntimeException $failed): bool
+    {
+        if (str_contains($failed->getMessage(), 'no such page content')) {
+            return true;
+        }
+
+        try {
+            $bridge->read($ref);
+        } catch (RuntimeException $e) {
+            return str_contains($e->getMessage(), 'no such page content');
+        }
+
+        return false;
+    }
+
+    /**
+     * Publish again, for a page or post that Undo removed: made anew from the words kept here.
+     *
+     * @param array<string, mixed> $row of the Undo
+     * @return array{0: array{title: string, content: string}, 1: string} its hold, and its status now
+     */
+    private function makeAgain(ContentBridge $bridge, array &$row): array
+    {
+        $reviewed = (array) json_decode((string) $row['hold'], true);
+        $back = $this->takenOutOfTheBin($bridge, $row, $reviewed);
+
+        if ($back !== null) {
+            // The caller's row says it too, or a press that stops later would take it for gone still.
+            $row['hold'] = (string) json_encode($back[0]);
+
+            return $back;
+        }
+
+        $author = (string) ($this->db->selectOne(
+            'SELECT u.email FROM changes c JOIN conversations v ON v.id = c.conversation_id JOIN users u ON u.id = v.user_id WHERE c.id = ?',
+            [(int) $row['change_id']]
+        )['email'] ?? '');
+        $words = explode("\n\n", (string) $row['before_value'], 2);
+        $draft = $bridge->create(explode('/', (string) $row['ref'])[0], $words[0], $words[1] ?? '', $author);
+        $hold = ['title' => hash('sha256', $draft['words']), 'content' => hash('sha256', $draft['content'])];
+        // Only the words that were read may be published: others go to the bin again.
+        if ($hold['title'] !== ($reviewed['title'] ?? '') || $hold['content'] !== ($reviewed['content'] ?? '')) {
+            try {
+                $bridge->discard($draft['ref'], $hold);
+            } catch (RuntimeException $e) {
+                $this->logger->info('A draft was left in the CMS', ['change' => (int) $row['change_id'], 'ref' => $draft['ref'], 'error' => $e->getMessage()]);
+            }
+
+            throw new RuntimeException($this->adapter->label() . ' saved the words differently this time, so it was not published again. Ask for it again.');
+        }
+
+        // It has a new number, so a new path: the change's list of files says the same, or the
+        // next Undo finds content it has no file for.
+        $path = $this->contentPath($draft['ref']);
+        $this->db->execute('UPDATE change_files SET path = ? WHERE change_id = ? AND path = ?', [$path, (int) $row['change_id'], (string) $row['path']]);
+        $row['ref'] = $draft['ref'];
+        $row['path'] = $path;
+        $row['hold'] = (string) json_encode($hold);
+        $this->db->execute('UPDATE change_content SET ref = ?, path = ?, hold = ? WHERE id = ?', [$row['ref'], $row['path'], $row['hold'], (int) $row['id']]);
+
+        return [$hold, 'draft'];
+    }
+
+    /**
+     * The page or post Undo binned may have been put back by hand. It is then the one to publish,
+     * if its words are still those that were reviewed; a second copy is never made.
+     *
+     * @param array<string, mixed> $row of the Undo
+     * @param array<string, mixed> $reviewed
+     * @return array{0: array{title: string, content: string}, 1: string}|null null: it is still gone
+     */
+    private function takenOutOfTheBin(ContentBridge $bridge, array $row, array $reviewed): ?array
+    {
+        $ref = (string) $row['ref'];
+
+        $theirs = ucfirst(self::theLabel((string) $row['label'])) . ' was put back by hand and changed since, '
+            . 'so it was not published and no second one was made. Publish it in ' . $this->adapter->label() . '.';
+
+        try {
+            $now = $bridge->read($ref)['value'];
+        } catch (ContentConflict) {
+            // It is there, but scheduled, private, pending or behind a password.
+            throw new UserFacingException($theirs);
+        } catch (RuntimeException $e) {
+            // Only this answer says it is not there. No answer at all makes nothing either.
+            if (str_contains($e->getMessage(), 'no such page content')) {
+                return null;
+            }
+
+            throw $e;
+        }
+
+        $base = substr($ref, 0, (int) strrpos($ref, '/'));
+        $hold = [
+            'title' => hash('sha256', $bridge->read($base . '/title')['value']),
+            'content' => hash('sha256', $bridge->read($base . '/content')['value']),
+        ];
+
+        if ($hold['title'] !== ($reviewed['title'] ?? '') || $hold['content'] !== ($reviewed['content'] ?? '')) {
+            throw new UserFacingException($theirs);
+        }
+
+        $this->db->execute('UPDATE change_content SET hold = ? WHERE id = ?', [(string) json_encode($hold), (int) $row['id']]);
+
+        return [$hold, $now];
+    }
+
+    /**
+     * After an Undo: what the change had made new goes to the CMS's bin, unless a person has worked on it since.
+     *
+     * @param string $binned is filled with the words of what did go to the bin
+     * @return list<string> What was kept, and why, a sentence each.
+     */
+    private function removeMade(int $changeId, int $undoId, string &$binned): array
+    {
+        $rows = $this->db->select("SELECT ref, hold, label, made, after_value FROM change_content WHERE change_id = ? AND made IN ('publish', 'keep') ORDER BY id", [$changeId]);
+        $bridge = $rows === [] ? null : $this->contentBridge();
+        $kept = [];
+
+        if ($bridge === null) {
+            return $kept;
+        }
+
+        foreach ($rows as $row) {
+            $hold = (array) json_decode((string) $row['hold'], true);
+
+            try {
+                $bridge->remove((string) $row['ref'], $hold);
+                $binned .= $row['after_value'] . "\n";
+                $this->db->execute(
+                    'UPDATE change_content SET hold = ? WHERE change_id = ? AND ref = ?',
+                    [(string) json_encode(['gone' => true] + $hold), $undoId, (string) $row['ref']]
+                );
+            } catch (RuntimeException $e) {
+                // Binned by hand already, or our request got there and its answer did not.
+                if (self::pageGone($bridge, (string) $row['ref'], $e)) {
+                    $binned .= $row['after_value'] . "\n";
+                    $this->db->execute(
+                        'UPDATE change_content SET hold = ? WHERE change_id = ? AND ref = ?',
+                        [(string) json_encode(['gone' => true] + $hold), $undoId, (string) $row['ref']]
+                    );
+
+                    continue;
+                }
+
+                $why = $e instanceof \Webgentic\Local\Cms\ContentConflict ? 'was changed on the website since it was made'
+                    : (str_contains($e->getMessage(), 'no bin') ? 'could not go to the bin, as the bin is switched off on this site'
+                        : (str_contains($e->getMessage(), 'made before') ? 'was made before Webgentic could remove pages' : 'could not be removed'));
+                // A post kept as a draft may be live by now: nothing is claimed about who sees it.
+                $kept[] = ucfirst(self::theLabel((string) $row['label'])) . ' ' . $why . ', so it was kept'
+                    . ($row['made'] === 'keep' ? ' and left as it is.' : ', as a draft visitors do not see.');
+                $this->logger->info('A new page was kept after an undo', ['change' => $changeId, 'ref' => (string) $row['ref'], 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $kept;
     }
 
     /**
@@ -1114,7 +1450,7 @@ trait PageTools
      */
     private function dropMade(int $changeId): void
     {
-        $drafts = $this->db->select("SELECT ref, hold FROM change_content WHERE change_id = ? AND made = 'publish'", [$changeId]);
+        $drafts = $this->db->select("SELECT ref, hold FROM change_content WHERE change_id = ? AND made IN ('publish', 'keep')", [$changeId]);
         $pictures = $this->db->select('SELECT id, media_id, kept FROM change_media WHERE change_id = ?', [$changeId]);
         $bridge = $drafts === [] && $pictures === [] ? null : $this->contentBridge();
 
@@ -1145,15 +1481,23 @@ trait PageTools
      * After an Undo, the pictures its Publish added leave the media library with their sizes. The
      * plugin takes only a picture Webgentic added, and refuses one that anything still shows.
      *
-     * @return array{gone: int, stayed: int, left: int} left: it could not be taken out, for another reason
+     * @return array{gone: int, stayed: int, left: int, held?: int} left: it could not be taken out, for
+     *   another reason. held: what went to the bin shows it.
      */
-    private function takeBackPictures(int $changeId): array
+    private function takeBackPictures(int $changeId, string $binned = ''): array
     {
         $taken = ['gone' => 0, 'stayed' => 0, 'left' => 0];
-        $pictures = $this->db->select("SELECT id, media_id FROM change_media WHERE change_id = ? AND kept <> 'gone'", [$changeId]);
+        $pictures = $this->db->select("SELECT id, media_id, url FROM change_media WHERE change_id = ? AND kept <> 'gone'", [$changeId]);
         $bridge = $pictures === [] ? null : $this->contentBridge();
 
         foreach ($bridge === null ? [] : $pictures as $row) {
+            // The CMS does not count what is in its bin, and dropping a picture deletes it for good.
+            if ($binned !== '' && self::namesPicture($binned, $row)) {
+                $taken['held'] = ($taken['held'] ?? 0) + 1;
+
+                continue;
+            }
+
             try {
                 $bridge->dropPicture((int) $row['media_id']);
                 $this->db->execute("UPDATE change_media SET kept = 'gone' WHERE id = ?", [(int) $row['id']]);
@@ -1186,7 +1530,11 @@ trait PageTools
 
         foreach ($this->db->select("SELECT ref, after_value FROM change_content WHERE change_id = ? AND made = ''", [$changeId]) as $row) {
             [, $id, $field] = explode('/', (string) $row['ref']) + ['', '0', ''];
-            $out[(int) $id][$field] = (string) $row['after_value'];
+
+            // A post to be taken off has no new words to show.
+            if ($field !== 'status') {
+                $out[(int) $id][$field] = (string) $row['after_value'];
+            }
         }
 
         return $out;
@@ -1605,8 +1953,14 @@ trait PageTools
 
         // A cover block keeps the description in its settings as well.
         if ($alt !== null) {
-            $changed = (string) preg_replace_callback('/^(<!-- wp:[^>]*?"alt":)"(?:[^"\\\\]|\\\\.)*"/', static fn (array $m): string => $m[1]
-                . str_replace('--', '\u002d\u002d', (string) json_encode($alt, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)), $changed);
+            $json = str_replace('--', '\u002d\u002d', (string) json_encode($alt, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $kept = 0;
+            $changed = (string) preg_replace_callback('/^(<!-- wp:[^>]*?"alt":)"(?:[^"\\\\]|\\\\.)*"/', static fn (array $m): string => $m[1] . $json, $changed, 1, $kept);
+
+            // A cover leaves an empty one out of its settings; the editor then refuses a picture that has words.
+            if ($kept === 0 && $alt !== '') {
+                $changed = (string) preg_replace_callback('/^<!-- wp:cover \{/', static fn (): string => '<!-- wp:cover {"alt":' . $json . ',', $changed);
+            }
         }
 
         if ($media === null) {

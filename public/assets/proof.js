@@ -53,13 +53,21 @@
             return { mark: 'check', tone: 'good', words: live ? 'Checked live: delivered, looks right, safe' : 'Second look: delivered, looks right, safe' };
         }
 
+        // Added code that was not found on every page read is never headed "Checked live".
+        var checked = !live ? 'Second look' : result.code && !result.everywhere ? 'Looked at live' : 'Checked live';
+
+        // Found on every page read, and nothing else is open but what no picture could show.
+        if (result.verdict === 'unsure' && result.everywhere && result.unseen && result.delivered === 'yes' && result.safe === 'ok') {
+            return { mark: 'check', tone: 'good', words: 'Checked live: delivered, safe' };
+        }
+
         if (result.verdict === 'unsure') {
-            return { mark: 'alert', tone: 'look', words: (live ? 'Checked live' : 'Second look') + ': one part could not be checked' };
+            return { mark: 'alert', tone: 'look', words: checked + ': one part could not be checked' };
         }
 
         var n = result.points.length;
 
-        return { mark: 'alert', tone: 'look', words: (live ? 'Checked live' : 'Second look') + ': ' + (n > 1 ? n + ' things to look at' : 'one thing to look at') };
+        return { mark: 'alert', tone: 'look', words: checked + ': ' + (n > 1 ? n + ' things to look at' : 'one thing to look at') };
     }
 
     function pictures(changeId, proof) {
@@ -113,6 +121,12 @@
             var list = el('ul', 'proof-parts');
             PARTS.forEach(function (part) {
                 var said = result[part[0]];
+
+                // The line under the pictures says what was not looked at: once is enough.
+                if (part[0] === 'looks' && said === 'unsure' && result.why) {
+                    return;
+                }
+
                 var item = el('li', GOOD[said] ? 'good' : 'look');
                 item.appendChild(W.icon(GOOD[said] ? 'check' : 'alert'));
                 item.appendChild(el('span', null, part[1][said]));

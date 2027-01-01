@@ -42,18 +42,23 @@ trait OfferTools
 
         $things = $this->planThings();
         $groups = $things === null ? [] : $this->offerGroups(Checks::run($things));
-        $size = array_sum(array_map(static fn (array $group): int => count($group['refs']), $groups));
+        $size = $groups === [] || $things === null ? 0 : array_sum(self::offerCount($groups, $things));
         $offers = [];
 
-        if ($size > 0) {
+        if ($size > 0 && $things !== null) {
             $offers[] = ['words' => $size === 1 ? 'See the 1 thing worth fixing' : 'See the ' . $size . ' things worth fixing', 'only' => ''];
 
             // The most important group, and the largest of the others: not two of one kind in a row.
             $rest = array_slice($groups, 1, null, true);
-            uasort($rest, static fn (array $a, array $b): int => count($b['refs']) <=> count($a['refs']));
+            $sizes = array_map(static fn (array $group): int => array_sum(self::offerCount([$group], $things)), $groups);
+            uksort($rest, static fn (string $a, string $b): int => $sizes[$b] <=> $sizes[$a]);
 
             foreach (array_slice($groups, 0, 1, true) + array_slice($rest, 0, 1, true) as $check => $group) {
-                $offers[] = ['words' => $group['press'], 'only' => $check];
+                [$own, $showing] = self::offerCount([$group], $things);
+                // Pages that show the pictures are part of the plan, so the words say both numbers.
+                $words = $showing === 0 ? $group['press'] : 'Describe ' . $own . ($own === 1 ? ' picture' : ' pictures')
+                    . ', on ' . $showing . ($showing === 1 ? ' page' : ' pages') . ' too';
+                $offers[] = ['words' => $words, 'only' => $check];
             }
         }
 
@@ -63,6 +68,22 @@ trait OfferTools
         }
 
         return ['offers' => $offers];
+    }
+
+    /**
+     * How many things a plan of these groups holds, by the plan's own code: those the groups name,
+     * and the pages added because they show the pictures.
+     *
+     * @param array<array-key, array<string, mixed>> $groups some of offerGroups()
+     * @param array<string, mixed>                   $things
+     * @return array{int, int}
+     */
+    private static function offerCount(array $groups, array $things): array
+    {
+        $parts = self::planShowing(self::planSplit(array_values($groups), [])['parts'], $things);
+        $sum = static fn (string $key): int => array_sum(array_map(static fn (array $part): int => count($part[$key] ?? []), $parts));
+
+        return [$sum('refs'), $sum('follows')];
     }
 
     /**

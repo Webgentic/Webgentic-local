@@ -292,4 +292,50 @@ return static function (Harness $h): void {
             $h->assertSame(2, $guard($h, $tool, $input), $tool . ' ' . json_encode($input));
         }
     });
+
+    $h->run('an editing turn may open and write the copy of a category\'s name, and no other thing of a term', function (Harness $h) use ($patterns): void {
+        $base = str_replace('\\', '/', (string) realpath($h->tempDir('guard')));
+        $h->writeFile($base . '/site/index.php', "<?php\n");
+        $h->writeFile($base . '/stage/.wgl/pages/product_cat-3-name.txt', "Misc\n");
+        $s = new Sandbox(Sandbox::PHASE_EDIT, $base . '/site', $base . '/stage', [$base . '/data'], [$base . '/site'], $patterns['no_read'], $patterns['no_write']);
+        $files = $s->writeFiles($h->tempDir('turn') . '/t');
+        $ask = static function (string $tool, string $name) use ($s, $files, $base): int {
+            $process = proc_open($s->hookCommand($files['rules']), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s->workDir());
+            fwrite($pipes[0], json_encode(['tool_name' => $tool, 'tool_input' => ['file_path' => $base . '/stage/.wgl/pages/' . $name], 'cwd' => $s->workDir()]) . "\n");
+            fclose($pipes[0]);
+            stream_get_contents($pipes[2]);
+
+            return proc_close($process);
+        };
+
+        foreach (['product_cat-3-name.txt', 'category-9-name.txt'] as $name) {
+            $h->assertSame([0, 0], [$ask('Read', $name), $ask('Write', $name)], $name);
+        }
+
+        foreach (['product_cat-3.html', 'product_cat-3-title.txt', 'category-0-name.txt', 'post_tag-3-name.txt', 'product_cat-3-name.txt.php'] as $name) {
+            $h->assertSame(2, $ask('Write', $name), $name);
+        }
+    });
+
+    $h->run('an editing turn may open and write the copy of a menu, and nothing else of one', function (Harness $h) use ($patterns): void {
+        $base = str_replace('\\', '/', (string) realpath($h->tempDir('guard')));
+        $h->writeFile($base . '/site/index.php', "<?php\n");
+        $h->writeFile($base . '/stage/.wgl/pages/wp_navigation-9.html', "<!-- wp:page-list /-->\n");
+        $s = new Sandbox(Sandbox::PHASE_EDIT, $base . '/site', $base . '/stage', [$base . '/data'], [$base . '/site'], $patterns['no_read'], $patterns['no_write']);
+        $files = $s->writeFiles($h->tempDir('turn') . '/t');
+        $ask = static function (string $tool, string $name) use ($s, $files, $base): int {
+            $process = proc_open($s->hookCommand($files['rules']), [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $s->workDir());
+            fwrite($pipes[0], json_encode(['tool_name' => $tool, 'tool_input' => ['file_path' => $base . '/stage/.wgl/pages/' . $name], 'cwd' => $s->workDir()]) . "\n");
+            fclose($pipes[0]);
+            stream_get_contents($pipes[2]);
+
+            return proc_close($process);
+        };
+
+        $h->assertSame([0, 0], [$ask('Read', 'wp_navigation-9.html'), $ask('Write', 'wp_navigation-9.html')]);
+
+        foreach (['wp_navigation-9-title.txt', 'wp_navigation-0.html', 'wp_template-9.html', 'wp_navigation-9.html.php'] as $name) {
+            $h->assertSame(2, $ask('Write', $name), $name);
+        }
+    });
 };

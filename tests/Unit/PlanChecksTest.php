@@ -43,9 +43,9 @@ return static function (Harness $h): void {
         $h->assertSame(['product/4/content', 'product/5/content'], $refs['broken_links']);
         $h->assertSame(['product/5/content'], $refs['placeholder_words']);
         $h->assertSame(['attachment/44/alt'], $refs['no_alt']);
-        $h->assertSame(['attachment/44'], $refs['heavy_picture']);
+        $h->assertSame(['attachment/44/weight'], $refs['heavy_picture']);
         $h->assertFalse($found['no_picture']['mine']);
-        $h->assertFalse($found['heavy_picture']['mine']);
+        $h->assertTrue($found['heavy_picture']['mine']);
     });
 
     $h->run('CHECKS: WHAT CANNOT BE TOLD IS NOT CALLED BROKEN, AND A SITE WITHOUT SEARCH FIELDS LACKS NONE', function (Harness $h) use ($item): void {

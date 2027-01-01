@@ -117,7 +117,10 @@ trait ReviewTools
             'pictures_open' => $change['status'] === 'proposed' && $this->db->selectOne("SELECT 1 AS yes FROM change_media WHERE change_id = ? AND kept = ''", [$changeId]) !== null,
             // Page content in the change (edits made on the page): path => its name and address.
             'content' => array_map(
-                static fn (string $path, array $item): array => ['path' => $path, 'label' => $item['label'], 'url' => $item['url'], 'new' => $item['made'] === 'publish'],
+                // Once published, the owner may have put it live by hand: only what Publish did is said.
+                static fn (string $path, array $item): array => ['path' => $path, 'label' => $item['label'] . ($item['made'] !== 'keep' ? ''
+                        : ($change['status'] === 'proposed' ? ' (saved as a draft, not shown to visitors)' : ' (saved as a draft at Publish)')),
+                    'url' => $item['url'], 'new' => $item['made'] === 'publish' || $item['made'] === 'keep'],
                 array_keys($content),
                 array_values($content)
             ),
@@ -267,7 +270,11 @@ trait ReviewTools
 
         foreach ($this->contentOf($changeId) as $path => $item) {
             $plan['files'][] = $pageText === null && ($pages === [] || $plan['token'] === null || $item['made'] !== '')
-                ? ['path' => $path, 'label' => $item['label'], 'shown' => Preview::SHOWN_NO, 'reason' => $item['made'] === 'publish' ? 'It is a page of its own: press "See the new page".' : 'It shows after you approve.']
+                ? ['path' => $path, 'label' => $item['label'], 'shown' => Preview::SHOWN_NO, 'reason' => match ($item['made']) {
+                    'publish' => 'It is a page of its own: press "See the new page".',
+                    'keep' => 'It stays a draft, not shown to visitors, when you publish. You find it in ' . $this->adapter->label() . ' with your other drafts.',
+                    default => 'It shows after you approve.',
+                }]
                 : ['path' => $path, 'label' => $item['label'], 'shown' => $pages === [] ? Preview::SHOWN_BROWSER : Preview::SHOWN_PAGE, 'reason' => ''];
         }
         $shown = count(array_filter($plan['files'], static fn (array $f): bool => $f['shown'] !== Preview::SHOWN_NO));

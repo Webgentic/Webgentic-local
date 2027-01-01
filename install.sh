@@ -95,6 +95,8 @@ if command -v apt-get >/dev/null 2>&1; then
     [ -n "$version" ] || need="php-cli"
     "$php" -m 2>/dev/null | grep -qi '^pdo_sqlite$' || need="$need php${version}-sqlite3"
     "$php" -m 2>/dev/null | grep -qi '^mbstring$' || need="$need php${version}-mbstring"
+    # A plain server often has no dom: XML files in a draft are checked with it.
+    "$php" -m 2>/dev/null | grep -qi '^dom$' || need="$need php${version}-xml"
     # The interface needs a PHP-FPM as new as that too. An older one here belongs to the website, and
     # a removed one leaves its folder in /etc/php behind, so look for the program.
     fpm=$(find /usr/sbin -maxdepth 1 -name 'php-fpm[89].*' ! -name 'php-fpm8.[01]' 2>/dev/null || true)

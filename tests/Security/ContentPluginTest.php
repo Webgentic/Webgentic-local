@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Webgentic\Local\Cms\ContentBridge;
+use Webgentic\Local\Cms\ContentUnsure;
 use Webgentic\Local\Tests\Harness;
 
 /**
@@ -36,6 +38,7 @@ return static function (Harness $h): void {
         $o = json_decode((string) file_get_contents($argv[1]), true);
         define('ABSPATH', $o['site'] . '/');
         define('WEBGENTIC_LOCAL_SECRET_FILE', $o['secret']);
+        if (isset($o['nobin'])) { define('EMPTY_TRASH_DAYS', 0); }
         $GLOBALS['posts'] = [
             12 => (object) ['ID' => 12, 'post_type' => 'page', 'post_status' => 'publish', 'post_password' => '', 'post_title' => 'Home', 'post_content' => '<p>Welcome to the harbour.</p>'],
             13 => (object) ['ID' => 13, 'post_type' => 'page', 'post_status' => 'draft', 'post_password' => '', 'post_title' => 'Draft', 'post_content' => '<p>A draft about the harbour.</p>'],
@@ -47,7 +50,9 @@ return static function (Harness $h): void {
         $GLOBALS['meta'] = [14 => ['_elementor_edit_mode' => 'builder']];
         $GLOBALS['transients'] = [];
         $GLOBALS['calls'] = [];
-        function add_filter($n, $c, $p = 10, $a = 1) {}
+        foreach ($o['posts'] ?? [] as $id => $one) { $GLOBALS['posts'][$id] = (object) $one; }
+        function add_filter($n, $c, $p = 10, $a = 1) { if ($n === 'wp_insert_post_data') { $GLOBALS['saving'] = $c; } }
+        function remove_filter($n, $c, $p = 10) { if ($n === 'wp_insert_post_data') { unset($GLOBALS['saving']); } }
         function add_action($n, $c, $p = 10, $a = 1) {}
         function wp_parse_url($url, $part = -1) { return parse_url($url, $part); }
         function home_url($path = '') { return 'https://site.example.test' . $path; }
@@ -78,6 +83,23 @@ return static function (Harness $h): void {
         function kses_init() { $GLOBALS['calls'][] = 'kses on'; }
         function is_wp_error($x) { return false; }
         function clean_post_cache($id) {}
+        $GLOBALS['terms'] = [
+            7 => (object) ['term_id' => 7, 'name' => 'Odds &amp; ends', 'slug' => 'odds-ends', 'parent' => 0, 'taxonomy' => 'product_cat'],
+            8 => (object) ['term_id' => 8, 'name' => 'Lighting', 'slug' => 'lighting', 'parent' => 0, 'taxonomy' => 'product_cat'],
+            9 => (object) ['term_id' => 9, 'name' => 'News', 'slug' => 'news', 'parent' => 0, 'taxonomy' => 'category'],
+            10 => (object) ['term_id' => 10, 'name' => 'Two  spaces', 'slug' => 'two-spaces', 'parent' => 0, 'taxonomy' => 'product_cat'],
+        ];
+        function get_term($id, $tax) { $t = $GLOBALS['terms'][$id] ?? null; return $t && $t->taxonomy === $tax ? clone $t : null; }
+        function get_terms($q) { return array_values(array_filter($GLOBALS['terms'], fn ($t) => $t->taxonomy === $q['taxonomy'] && (!isset($q['parent']) || $t->parent === $q['parent']))); }
+        function get_term_link($t) { return 'https://site.example.test/category/' . $t->slug . '/'; }
+        function clean_term_cache($id, $tax) {}
+        function sanitize_text_field($v) { return trim(preg_replace('/\s+/', ' ', strip_tags($v))); }
+        function wp_update_term($id, $tax, $args) {
+            $GLOBALS['terms'][$id]->name = htmlspecialchars(stripslashes($args['name']), ENT_NOQUOTES);
+            $GLOBALS['terms'][$id]->slug = $args['slug'];
+            $GLOBALS['calls'][] = 'term ' . $id;
+            return ['term_id' => $id];
+        }
         function wp_cache_delete($id, $group) {}
         function wp_update_post($data, $wpError) {
             $id = $data['ID'];
@@ -85,17 +107,22 @@ return static function (Harness $h): void {
             foreach (['post_content', 'post_title'] as $c) {
                 if (isset($data[$c])) { $GLOBALS['posts'][$id]->$c = stripslashes($data[$c]); }
             }
+            $GLOBALS['posts'][$id]->post_modified = tick();
+            if (isset($GLOBALS['saving'])) { foreach (($GLOBALS['saving'])((array) $GLOBALS['posts'][$id], $data) as $c => $v) { $GLOBALS['posts'][$id]->$c = $v; } }
             $GLOBALS['calls'][] = 'update ' . $id;
             return $id;
         }
+        function tick() { static $second = 0; return sprintf('2026-01-01 00:00:%02d', ++$second); }
+        function wp_delete_post($id, $force) { $GLOBALS['calls'][] = 'delete ' . $id; unset($GLOBALS['posts'][$id]); return true; }
         function get_preview_post_link($post) { return 'https://site.example.test/?p=' . $post->ID . '&preview=true'; }
         function kses_init_filters() { $GLOBALS['calls'][] = 'kses on'; }
         function wp_insert_post($data, $wpError) {
             $id = 100 + count($GLOBALS['posts']);
             $GLOBALS['calls'][] = 'insert ' . $data['post_status'];
             $GLOBALS['posts'][$id] = (object) ['ID' => $id, 'post_type' => $data['post_type'], 'post_status' => $data['post_status'], 'post_password' => '',
-                'post_title' => stripslashes($data['post_title']), 'post_content' => str_replace(['<script>', '</script>'], '', stripslashes($data['post_content'])), 'post_author' => $data['post_author']];
+                'post_title' => stripslashes($data['post_title']), 'post_content' => str_replace(['<script>', '</script>'], '', stripslashes($data['post_content'])), 'post_author' => $data['post_author'], 'menu_order' => $data['menu_order'] ?? 0];
             $GLOBALS['meta'][$id] = $data['meta_input'];
+            $GLOBALS['posts'][$id]->post_modified = tick();
             return $id;
         }
         function wp_insert_attachment($data, $file, $parent, $wpError) { $GLOBALS['files'][100 + count($GLOBALS['posts'])] = $file; return wp_insert_post(['post_type' => 'attachment', 'post_content' => ''] + $data, true); }
@@ -235,10 +262,14 @@ return static function (Harness $h): void {
         $answers = [];
         $there = [];
         foreach ($o['requests'] as $r) {
+            // A person saves it in WordPress: the words as they were, something else about it not.
+            if (isset($r['person'])) { foreach ($r['set'] ?? [] as $k => $v) { $GLOBALS['posts'][$r['person']]->$k = $v; } $GLOBALS['posts'][$r['person']]->post_modified = tick(); continue; }
+            // A page made by a version that did not note when it saved.
+            if (isset($r['unmark'])) { unset($GLOBALS['meta'][$r['unmark']]['_wgl_saved']); continue; }
             $answers[] = wgl_bridge_content_answer($r['body'], $r['signature']);
             $there[] = array_map('basename', glob(ABSPATH . '*.png'));
         }
-        echo json_encode(['answers' => $answers, 'files' => $there, 'html' => wgl_bridge_show_kept($o['html']), 'table' => array_map('head_row', $o['table']), 'heads' => array_map(fn ($a) => wgl_bridge_search_head(...$a), $o['head']), 'shown' => $o['shop'] === null ? null : wgl_bridge_search_page(), 'posts' => $GLOBALS['posts'], 'asked' => $GLOBALS['asked'] ?? [], 'calls' => $GLOBALS['calls'], 'meta' => $GLOBALS['meta']]);
+        echo json_encode(['answers' => $answers, 'files' => $there, 'html' => wgl_bridge_show_kept($o['html']), 'table' => array_map('head_row', $o['table']), 'heads' => array_map(fn ($a) => wgl_bridge_search_head(...$a), $o['head']), 'shown' => $o['shop'] === null ? null : wgl_bridge_search_page(), 'posts' => $GLOBALS['posts'], 'terms' => $GLOBALS['terms'], 'asked' => $GLOBALS['asked'] ?? [], 'calls' => $GLOBALS['calls'], 'meta' => $GLOBALS['meta']]);
         PHP;
         file_put_contents($dir . '/run.php', $stub);
         file_put_contents($dir . '/input.json', (string) json_encode([
@@ -256,6 +287,140 @@ return static function (Harness $h): void {
 
         return ['body' => $body, 'signature' => 'sha256=' . hash_hmac('sha256', $body, $key ?? $secret)];
     };
+
+    $h->run('content plugin: a category is renamed, its address stays, and the old name comes back to the letter', function (Harness $h) use ($run, $signed): void {
+        $write = static fn (string $from, string $to): array => $signed(['op' => 'write', 'ref' => 'product_cat/7/name', 'expect' => hash('sha256', $from), 'value' => $to]);
+        $r = $run($h, [
+            $signed(['op' => 'read', 'ref' => 'product_cat/7/name']),
+            $write('Odds & ends', 'Gifts & more'),
+            $write('Odds & ends', 'Too late'),
+        ], [], ['site_facts' => 'shop']);
+        $h->assertSame([200, 200, 409], array_column($r['answers'], 0));
+        $h->assertSame(['product_cat/7/name', 'Odds & ends', 'Odds & ends'], [$r['answers'][0][1]['item']['ref'], $r['answers'][0][1]['item']['value'], $r['answers'][0][1]['item']['title']]);
+        $h->assertSame(hash('sha256', 'Gifts & more'), $r['answers'][1][1]['sha']);
+        $h->assertSame(['Gifts &amp; more', 'odds-ends'], [$r['terms']['7']['name'], $r['terms']['7']['slug']]);
+
+        $r = $run($h, [$write('Odds & ends', 'Gifts'), $write('Gifts', 'Odds & ends')], [], ['site_facts' => 'shop']);
+        $h->assertSame([200, 200], array_column($r['answers'], 0));
+        $h->assertSame(['Odds &amp; ends', 'odds-ends'], [$r['terms']['7']['name'], $r['terms']['7']['slug']]);
+    });
+
+    $h->run('content plugin: of a category only the name, only of a shop or a blog, and only a plain one of its own', function (Harness $h) use ($run, $signed): void {
+        $read = static fn (string $ref): array => $signed(['op' => 'read', 'ref' => $ref]);
+        $write = static fn (string $to): array => $signed(['op' => 'write', 'ref' => 'product_cat/7/name', 'expect' => hash('sha256', 'Odds & ends'), 'value' => $to]);
+        $r = $run($h, [
+            $read('post_tag/7/name'), $read('product_cat/7/slug'), $read('shop_order_status/7/name'), $read('category/7/name'), $read('category/9/name'),
+            $write(''), $write('<b>Gifts</b>'), $write('lighting'), $write(str_repeat('a', 201)),
+        ], [], ['site_facts' => 'shop']);
+        $h->assertSame([404, 404, 404, 404, 200, 422, 422, 422, 422], array_column($r['answers'], 0));
+        $h->assertSame([], array_values(array_filter($r['calls'], static fn (string $c): bool => str_starts_with($c, 'term '))), 'Nothing was written.');
+
+        $r = $run($h, [$read('product_cat/7/name')]);
+        $h->assertSame([404], array_column($r['answers'], 0), 'No shop, no shop categories.');
+    });
+
+    $h->run('content plugin: a category whose name could not be written back is not renamed', function (Harness $h) use ($run, $signed): void {
+        $r = $run($h, [$signed(['op' => 'write', 'ref' => 'product_cat/10/name', 'expect' => hash('sha256', 'Two  spaces'), 'value' => 'Gifts'])], [], ['site_facts' => 'shop']);
+        $h->assertSame([422], array_column($r['answers'], 0), 'Undo could never put it back.');
+        $h->assertSame('Two  spaces', $r['terms']['10']['name']);
+    });
+
+    $h->run('content plugin: a category name whose save is not answered is not said to be saved or not saved', function (Harness $h) use ($secret): void {
+        $name = 'Odds & ends';
+        $bridge = new ContentBridge('https://site.example.test/x', $secret, static function (string $url, string $body) use (&$name): array {
+            if (json_decode($body, true)['op'] === 'write') {
+                return ['status' => 502, 'body' => '<html>gateway</html>'];
+            }
+
+            return ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'item' => ['ref' => 'product_cat/7/name', 'title' => $name, 'url' => '', 'value' => $name, 'builder' => '']])];
+        });
+
+        // Still the old name when read again: the website may be saving yet.
+        try {
+            $bridge->write('product_cat/7/name', hash('sha256', $name), 'Gifts');
+            $h->assertTrue(false, 'Nothing was thrown.');
+        } catch (ContentUnsure $e) {
+            $h->assertContains('did not confirm', $e->getMessage());
+        }
+    });
+
+    $h->run('content plugin: several saves are each read back as one save is, and none saved past a doubtful one is lost', function (Harness $h) use ($secret): void {
+        $refs = ['product/1/excerpt', 'product/2/excerpt', 'product/3/excerpt'];
+        $bridge = new ContentBridge('https://site.example.test/x', $secret, static function (string $url, string $body) use ($refs): array {
+            $data = json_decode($body, true);
+
+            if ($data['op'] === 'writes') {
+                // The second product reads as something other than what was sent.
+                return ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'items' => array_map(static fn (int $n): array => [
+                    'ref' => $refs[$n], 'status' => 200, 'ok' => true, 'sha' => hash('sha256', $n === 1 ? 'Altered' : 'New'),
+                ], [0, 1, 2])])];
+            }
+
+            return ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'item' => ['ref' => $data['ref'], 'title' => '', 'url' => '', 'value' => 'Altered', 'builder' => '']])];
+        });
+
+        $answer = $bridge->writeMany(array_map(static fn (string $ref): array => ['ref' => $ref, 'expect' => hash('sha256', 'Old'), 'value' => 'New'], $refs));
+
+        $h->assertSame([0, 2], $answer['saved'] ?? null, 'What was saved is listed, so that it can be put back.');
+        $h->assertSame(1, $answer['failed'][0] ?? null);
+        $h->assertTrue(($answer['failed'][1] ?? null) instanceof ContentUnsure);
+    });
+
+    $h->run('content plugin: making a picture lighter is waited for longer than words are', function (Harness $h) use ($secret): void {
+        $waits = [];
+        $bridge = null;
+        $bridge = new ContentBridge('https://site.example.test/x', $secret, static function (string $url, string $body) use (&$bridge, &$waits): array {
+            $waits[] = (new ReflectionProperty(ContentBridge::class, 'wait'))->getValue($bridge);
+
+            return ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'sha' => hash('sha256', (string) json_decode($body, true)['value'])])];
+        });
+
+        $bridge->write('attachment/5/weight', hash('sha256', 'as uploaded'), 'lighter');
+        $bridge->write('post/1/content', hash('sha256', 'Old'), 'New');
+
+        $h->assertSame([90, null], $waits);
+    });
+
+    $h->run('content plugin: a lost answer that proves saved does not end the saving before the rest is sent', function (Harness $h) use ($secret): void {
+        $sent = [];
+        $bridge = new ContentBridge('https://site.example.test/x', $secret, static function (string $url, string $body) use (&$sent): array {
+            $data = json_decode($body, true);
+
+            if ($data['op'] === 'writes') {
+                $sent[] = count($data['writes']);
+
+                return count($sent) === 1 ? ['status' => 0, 'body' => ''] : ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'items' => array_map(
+                    static fn (array $w): array => ['ref' => $w['ref'], 'status' => 200, 'ok' => true, 'sha' => hash('sha256', 'New')],
+                    $data['writes']
+                )])];
+            }
+
+            return ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'items' => array_map(
+                static fn (string $ref): array => ['ref' => $ref, 'title' => '', 'url' => '', 'value' => 'New', 'builder' => ''],
+                $data['refs']
+            )])];
+        });
+
+        $answer = $bridge->writeMany(array_map(static fn (int $n): array => ['ref' => "post/$n/content", 'expect' => hash('sha256', 'Old'), 'value' => 'New'], range(1, 20)));
+
+        $h->assertSame([15, 5], $sent);
+        $h->assertSame([range(0, 19), null], [$answer['saved'] ?? null, $answer['failed'] ?? null]);
+    });
+
+    $h->run('content plugin: a website that stops answering is not asked for every saved thing in turn', function (Harness $h) use ($secret): void {
+        $asked = [];
+        $bridge = new ContentBridge('https://site.example.test/x', $secret, static function (string $url, string $body) use (&$asked): array {
+            $asked[] = json_decode($body, true)['op'];
+
+            return ['status' => 0, 'body' => ''];
+        });
+
+        $answer = $bridge->writeMany(array_map(static fn (int $n): array => ['ref' => "post/$n/content", 'expect' => hash('sha256', 'Old'), 'value' => 'New'], range(1, 15)));
+
+        $h->assertSame(['writes', 'reads', 'read'], $asked);
+        $h->assertSame([[], 0], [$answer['saved'] ?? null, $answer['failed'][0] ?? null]);
+        $h->assertTrue(($answer['failed'][1] ?? null) instanceof ContentUnsure);
+    });
 
     $h->run('content plugin: a signed request works once, whatever a cache forgets', function (Harness $h) use ($run, $signed): void {
         $once = $signed(['op' => 'pages']);
@@ -326,6 +491,23 @@ return static function (Harness $h): void {
         $refs = array_column($r['answers'][0][1]['items'], 'ref');
         $h->assertSame(['page/12/content', 'page/14/content'], $refs, 'Not the draft, the order or the page with a password.');
         $h->assertSame('Elementor', $r['answers'][0][1]['items'][1]['builder'], 'A page builder page is marked.');
+    });
+
+    $h->run('content plugin: several writes in one request are each checked as one is, in order, and the first not saved stops the rest', function (Harness $h) use ($run, $signed): void {
+        $old = hash('sha256', '<p>Welcome to the harbour.</p>');
+        $one = static fn (string $ref, string $expect, string $value): array => ['ref' => $ref, 'expect' => $expect, 'value' => $value];
+        $r = $run($h, [
+            $signed(['op' => 'writes', 'writes' => [
+                $one('page/12/content', $old, '<p>First.</p>'),
+                $one('shop_order/15/content', hash('sha256', 'harbour customer'), 'x'),
+                $one('page/12/content', hash('sha256', '<p>First.</p>'), '<p>Never reached.</p>'),
+            ]]),
+        ]);
+        $h->assertSame(200, $r['answers'][0][0]);
+        $h->assertSame([200, 404], array_column($r['answers'][0][1]['items'], 'status'));
+        $h->assertSame(hash('sha256', '<p>First.</p>'), $r['answers'][0][1]['items'][0]['sha']);
+        $h->assertSame('<p>First.</p>', $r['posts']['12']['post_content']);
+        $h->assertSame(['kses off', 'slash', 'update 12', 'kses on'], $r['calls'], 'One write reached WordPress.');
     });
 
     $h->run('content plugin: a write names the value it replaces, is refused for a page builder page or another kind of post, and puts kses back', function (Harness $h) use ($run, $signed): void {
@@ -533,6 +715,139 @@ return static function (Harness $h): void {
         $h->assertSame(['publish', 'trash'], [$r['posts']['12']['post_status'], $r['posts']['106']['post_status']], 'A page of the site is never taken off or binned.');
     });
 
+    $h->run('content plugin: a published post is taken off to a draft and put back as it was; nothing else is', function (Harness $h) use ($run, $signed): void {
+        $old = static fn (int $id, string $type, string $status, string $password = ''): array => ['ID' => $id, 'post_type' => $type, 'post_status' => $status,
+            'post_password' => $password, 'post_title' => 'News ' . $id, 'post_content' => '<p>Old news.</p>', 'post_name' => 'news-' . $id,
+            'post_date' => '2019-03-04 09:00:00', 'post_date_gmt' => '2019-03-04 09:00:00', 'post_modified' => '2019-05-06 10:11:12', 'post_modified_gmt' => '2019-05-06 10:11:12'];
+        $posts = [40 => $old(40, 'post', 'publish'), 41 => $old(41, 'post', 'future'), 42 => $old(42, 'post', 'private'),
+            43 => $old(43, 'post', 'publish', 'x'), 44 => $old(44, 'post', 'draft'), 45 => $old(45, 'page', 'publish'),
+            46 => $old(46, 'post', 'publish'), 47 => $old(47, 'post', 'publish'), 48 => $old(48, 'post', 'pending')];
+        $set = static fn (int $id, string $from, string $to, string $type = 'post'): array => $signed(['op' => 'write', 'ref' => $type . '/' . $id . '/status', 'value' => $to, 'expect' => hash('sha256', $from)]);
+
+        $r = $run($h, [$set(40, 'publish', 'draft'), $set(40, 'draft', 'publish')], [], ['posts' => $posts]);
+        $h->assertSame([200, 200], array_column($r['answers'], 0));
+        $h->assertSame(array_map(strval(...), $posts[40]), array_map(strval(...), array_replace($posts[40], $r['posts']['40'])), 'Status, address and both dates as they were.');
+        $h->assertTrue(!isset($r['meta']['40']['_wgl_off']), 'No mark is left on it.');
+
+        $refused = $run($h, [$set(41, 'future', 'draft'), $set(42, 'private', 'draft'), $set(43, 'publish', 'draft'), $set(44, 'draft', 'publish'),
+            $set(45, 'publish', 'draft', 'page'), $set(48, 'pending', 'draft'), $set(46, 'publish', 'trash'), $set(46, 'draft', 'publish'), $set(40, 'draft', 'draft')], [], ['posts' => $posts]);
+        $h->assertSame([404, 404, 404, 404, 404, 404, 400, 409, 409], array_column($refused['answers'], 0));
+        $h->assertNotContains('update ', (string) json_encode($refused['calls']), 'Nothing was written.');
+
+        // "Taken off" again on a draft somebody has since saved would mark their words as ours.
+        $again = $run($h, [$set(46, 'publish', 'draft'), ['person' => 46], $set(46, 'draft', 'draft'), $set(46, 'draft', 'publish')], [], ['posts' => $posts]);
+        $h->assertSame([200, 409, 409], array_column($again['answers'], 0));
+        $h->assertSame('draft', $again['posts']['46']['post_status']);
+
+        // A person saved it, or published it, while it was off: neither is undone over them.
+        $r = $run($h, [
+            $set(46, 'publish', 'draft'), ['person' => 46], $set(46, 'draft', 'publish'),
+            $set(47, 'publish', 'draft'), ['person' => 47, 'set' => ['post_status' => 'publish']], $set(47, 'draft', 'publish'),
+        ], [], ['posts' => $posts]);
+        $h->assertSame([200, 409, 200, 409], array_column($r['answers'], 0));
+        $h->assertSame(['draft', 'publish'], [$r['posts']['46']['post_status'], $r['posts']['47']['post_status']]);
+        $h->assertNotContains('delete ', (string) json_encode($r['calls']), 'Nothing is deleted.');
+    });
+
+    $h->run('content plugin: a new page goes after the pages a menu lists, never before the first', function (Harness $h) use ($run, $signed): void {
+        $make = static fn (string $title): array => $signed(['op' => 'create', 'type' => 'page', 'title' => $title, 'content' => 'x']);
+        $hold = ['title' => hash('sha256', 'First'), 'content' => hash('sha256', 'x')];
+        $r = $run($h, [
+            $make('First'),
+            $signed(['op' => 'write', 'ref' => 'page/106/status', 'value' => 'publish', 'expect' => hash('sha256', 'draft'), 'hold' => $hold]),
+            $make('Another'),
+        ]);
+        $h->assertSame([200, 200, 200], array_column($r['answers'], 0));
+        $h->assertSame([1, 2], [$r['posts']['106']['menu_order'], $r['posts']['107']['menu_order']]);
+    });
+
+    $h->run('content plugin: Undo puts what Webgentic made in the bin, only while nobody has saved it since, and deletes nothing', function (Harness $h) use ($run, $signed): void {
+        $make = static fn (string $type): array => $signed(['op' => 'create', 'type' => $type, 'title' => 'Parking', 'content' => 'Free.']);
+        $hold = ['title' => hash('sha256', 'Parking'), 'content' => hash('sha256', 'Free.')];
+        $set = static fn (int $id, string $from, string $to): array => $signed(['op' => 'write', 'ref' => 'page/' . $id . '/status', 'value' => $to, 'expect' => hash('sha256', $from), 'hold' => $to === 'publish' ? $hold : []]);
+        $remove = static fn (int $id): array => $signed(['op' => 'remove', 'ref' => 'page/' . $id . '/status', 'hold' => $hold]);
+        $r = $run($h, [
+            $make('page'), $make('page'), $make('page'), $make('page'),
+            $remove(106),
+            ['person' => 107], $remove(107),
+            $set(108, 'draft', 'publish'), $remove(108), $set(108, 'publish', 'draft'), $remove(108),
+            // Saved by a person while it was live: our own taking it off does not hide that.
+            $set(109, 'draft', 'publish'), ['person' => 109], $set(109, 'publish', 'draft'), $remove(109),
+        ]);
+        $h->assertSame([200, 200, 200, 200, 200, 409, 200, 409, 200, 200, 200, 200, 409], array_column($r['answers'], 0));
+        $h->assertSame(['trash', 'draft', 'trash', 'draft'], array_map(static fn (string $id): string => (string) ($r['posts'][$id]['post_status'] ?? 'deleted'), ['106', '107', '108', '109']));
+        $h->assertNotContains('delete ', (string) json_encode($r['calls']), 'Nothing is deleted for good.');
+
+        // A page the owner has since made the front page does not move its saved time.
+        $front = $run($h, [$make('page'), $remove(106)], [], ['options' => ['page_on_front' => 106]]);
+        $h->assertSame([200, 409], array_column($front['answers'], 0));
+        $h->assertSame('draft', $front['posts']['106']['post_status']);
+
+        // A WordPress whose bin is switched off would delete: then it is left.
+        $none = $run($h, [$make('page'), $remove(106)], [], ['nobin' => true]);
+        // Not 409: that says a person changed it, and nobody has.
+        $h->assertSame([200, 422], array_column($none['answers'], 0));
+        $h->assertSame('draft', $none['posts']['106']['post_status']);
+    });
+
+    $h->run('content plugin: a new page the owner has since made the home page is not taken off the site', function (Harness $h) use ($run, $signed): void {
+        $hold = ['title' => hash('sha256', 'Parking'), 'content' => hash('sha256', 'Free.')];
+        $set = static fn (string $from, string $to): array => $signed(['op' => 'write', 'ref' => 'page/106/status', 'value' => $to, 'expect' => hash('sha256', $from), 'hold' => $to === 'publish' ? $hold : []]);
+        $asked = [$signed(['op' => 'create', 'type' => 'page', 'title' => 'Parking', 'content' => 'Free.']), $set('draft', 'publish'), $set('publish', 'draft')];
+
+        foreach (['page_on_front', 'page_for_posts'] as $which) {
+            $r = $run($h, $asked, [], ['options' => ['show_on_front' => 'page', $which => 106]]);
+            $h->assertSame([200, 200, 422], array_column($r['answers'], 0));
+            $h->assertSame('publish', $r['posts']['106']['post_status']);
+        }
+
+        // The front is the latest posts: a page number left in the setting shows nowhere.
+        $r = $run($h, $asked, [], ['options' => ['show_on_front' => 'posts', 'page_on_front' => 106]]);
+        $h->assertSame([200, 200, 200], array_column($r['answers'], 0));
+    });
+
+    $h->run('content plugin: a page Webgentic made that is scheduled, private, pending or passworded since is changed, not gone', function (Harness $h) use ($run, $signed): void {
+        $read = static fn (int $id): array => $signed(['op' => 'read', 'ref' => 'page/' . $id . '/status']);
+        $requests = [];
+
+        foreach ([['post_status' => 'future'], ['post_status' => 'private'], ['post_status' => 'pending'], ['post_password' => 'x'], ['post_status' => 'trash']] as $set) {
+            $requests = [...$requests, $signed(['op' => 'create', 'type' => 'page', 'title' => 'Parking', 'content' => 'Free.'])];
+        }
+
+        $r = $run($h, [
+            ...$requests,
+            ['person' => 106, 'set' => ['post_status' => 'future']], ['person' => 107, 'set' => ['post_status' => 'private']],
+            ['person' => 108, 'set' => ['post_status' => 'pending']], ['person' => 109, 'set' => ['post_password' => 'x']],
+            ['person' => 110, 'set' => ['post_status' => 'trash']],
+            $read(106), $read(107), $read(108), $read(109), $read(110), $read(999),
+            // A private page Webgentic did not make stays unknown to it.
+            $read(17),
+        ]);
+        $h->assertSame([200, 200, 200, 200, 200, 409, 409, 409, 409, 404, 404, 404], array_column($r['answers'], 0));
+        $h->assertSame('changed', $r['answers'][5][1]['error']);
+    });
+
+    $h->run('content plugin: a new page edited through Webgentic can still go to the bin; one with no saved mark says so', function (Harness $h) use ($run, $signed): void {
+        $make = static fn (): array => $signed(['op' => 'create', 'type' => 'page', 'title' => 'Parking', 'content' => 'Free.']);
+        $hold = ['title' => hash('sha256', 'Parking'), 'content' => hash('sha256', 'Free.')];
+        $write = static fn (int $id, string $field, string $was, string $value): array => $signed(['op' => 'write', 'ref' => 'page/' . $id . '/' . $field, 'value' => $value, 'expect' => hash('sha256', $was)]);
+        $status = static fn (int $id, string $from, string $to): array => $signed(['op' => 'write', 'ref' => 'page/' . $id . '/status', 'value' => $to, 'expect' => hash('sha256', $from), 'hold' => $to === 'publish' ? $hold : []]);
+        $remove = static fn (int $id): array => $signed(['op' => 'remove', 'ref' => 'page/' . $id . '/status', 'hold' => $hold]);
+        // Edited and the edit undone, both by Webgentic.
+        $edit = static fn (int $id): array => [$write($id, 'content', 'Free.', 'Free at night.'), $write($id, 'content', 'Free at night.', 'Free.'),
+            $write($id, 'title', 'Parking', 'Cars'), $write($id, 'title', 'Cars', 'Parking')];
+        $r = $run($h, [
+            $make(), $make(), $make(),
+            $status(106, 'draft', 'publish'), ...$edit(106), $status(106, 'publish', 'draft'), $remove(106),
+            // A person's save before our write stays seen.
+            $status(107, 'draft', 'publish'), ['person' => 107], ...[...$edit(107), $status(107, 'publish', 'draft'), $remove(107)],
+            ['unmark' => 108], $remove(108),
+        ]);
+        $h->assertSame([200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 409, 422], array_column($r['answers'], 0));
+        $h->assertSame(['trash', 'draft', 'draft'], array_map(static fn (string $id): string => (string) $r['posts'][$id]['post_status'], ['106', '107', '108']));
+        $h->assertSame('made before pages could be removed', $r['answers'][17][1]['error']);
+    });
+
     $h->run('content plugin: the list of pages holds no draft, private page, order or page with a password', function (Harness $h) use ($run, $signed): void {
         $r = $run($h, [$signed(['op' => 'pages'])]);
         $h->assertSame(['page/12/content', 'page/14/content'], array_column($r['answers'][0][1]['items'], 'ref'));
@@ -729,6 +1044,12 @@ return static function (Harness $h): void {
             ]);
             $h->assertSame([200, 200, $code], array_column($r['answers'], 0), (string) $use);
         }
+    });
+
+    $h->run('the mu-plugin names the registered shortcodes to a signed request only', function (Harness $h) use ($run, $signed): void {
+        $r = $run($h, [$signed(['op' => 'codes']), $signed(['op' => 'codes'], str_repeat('x', 64))]);
+        $h->assertSame([200, ['ok' => true, 'codes' => []]], $r['answers'][0]);
+        $h->assertSame(403, $r['answers'][1][0]);
     });
 
     $h->run('content plugin: a picture used in a list, an excerpt, a field or a setting is not taken out; a longer number or name is not a use', function (Harness $h) use ($run, $signed): void {

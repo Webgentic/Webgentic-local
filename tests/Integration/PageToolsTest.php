@@ -37,7 +37,7 @@ return static function (Harness $h): void {
             $say = static fn (int $status, array $more = []): array => ['status' => $status, 'body' => (string) json_encode(['ok' => $status === 200] + $more)];
             $item = static fn (int $id, string $field): array => ['ref' => $site[$id]['type'] . '/' . $id . '/' . $field, 'type' => $site[$id]['type'], 'id' => $id, 'field' => $field,
                 'title' => $site[$id]['title'], 'url' => $site[$id]['url'] ?? 'https://site.example/?p=' . $id, 'builder' => $site[$id]['builder'], 'value' => $site[$id][$field]]
-                + array_intersect_key($site[$id], ['shows' => 1, 'by' => 1]);
+                + array_intersect_key($site[$id], ['shows' => 1, 'by' => 1, 'listed' => 1]);
 
             if ($d['op'] === 'things') {
                 return $say(400, ['error' => 'op']); // A plugin from before plans.
@@ -45,21 +45,34 @@ return static function (Harness $h): void {
 
             if ($d['op'] === 'create') {
                 $id = 50 + count($site);
-                $site[$id] = ['type' => $d['type'], 'title' => $d['title'], 'content' => $d['content'], 'status' => 'draft', 'made' => true, 'builder' => ''];
 
-                return $say(200, ['item' => $item($id, 'status'), 'words' => $d['title'], 'content' => $d['content']]);
+                while (isset($site[$id])) {
+                    $id++;
+                }
+
+                // With "rewrites" the CMS saves other words than it was given.
+                $content = $d['content'] . (empty($site['rewrites']) ? '' : '<p>Added by another plugin.</p>');
+                $site[$id] = ['type' => $d['type'], 'title' => $d['title'], 'content' => $content, 'status' => 'draft', 'made' => true, 'builder' => ''];
+
+                return $say(200, ['item' => $item($id, 'status'), 'words' => $d['title'], 'content' => $content]);
             }
 
             if ($d['op'] === 'pages' || $d['op'] === 'find') {
                 $items = [];
+                $menus = [];
 
                 foreach ($site as $id => $page) {
+                    if (is_array($page) && ($page['type'] ?? '') === 'wp_navigation') {
+                        $menus[] = $item($id, 'content');
+                        continue;
+                    }
+
                     if ($page['status'] === 'publish' && ($d['op'] === 'pages' ? $page['type'] !== 'product' : str_contains($page['content'], $d['word']))) {
                         $items[] = $item($id, 'content');
                     }
                 }
 
-                return $say(200, ['items' => $items, 'more' => false]);
+                return $say(200, ['items' => $items, 'more' => false] + ($d['op'] === 'pages' && $menus !== [] ? ['menus' => $menus] : []));
             }
 
             if ($d['op'] === 'site') {
@@ -119,6 +132,11 @@ return static function (Harness $h): void {
 
             $page = $site[$id];
 
+            // Scheduled, private or pending: there, and no longer one whose status Webgentic may touch.
+            if ($field === 'status' && !in_array($page['status'], ['draft', 'publish'], true)) {
+                return $say(409, ['error' => 'changed']);
+            }
+
             foreach (['title', 'content'] as $one) {
                 if (isset($d['hold'][$one]) && $d['hold'][$one] !== hash('sha256', $page[$one])) {
                     return $say(409, ['error' => 'changed']);
@@ -128,6 +146,33 @@ return static function (Harness $h): void {
             if ($d['op'] === 'read') {
                 // The plugin reads the page itself: here a page with "own" in it has a theme that prints its own.
                 return $say(200, ['item' => $item($id, $field)] + (isset($d['page']) ? ['left' => $field === 'search_description' && str_contains($d['page'], 'own') ? "this site's theme writes its own search description" : ''] : []));
+            }
+
+            if ($d['op'] === 'remove') {
+                if ($site['no bin'] ?? false) {
+                    return $say(422, ['error' => 'no bin']);
+                }
+
+                if ($page['status'] !== 'draft') {
+                    return $say(409, ['error' => 'not a draft']);
+                }
+
+                $page['status'] = 'trash';
+                $site[$id] = $page;
+
+                return $say(200);
+            }
+
+            // Slower still: no answer, and the save has not happened yet.
+            if (($site['slower'] ?? false) && $d['op'] === 'write' && $field === 'status' && $d['value'] === 'publish') {
+                return ['status' => 0, 'body' => ''];
+            }
+
+            // A slow website: it saves, and no answer arrives.
+            if (($site['late'] ?? false) && $d['op'] === 'write' && $field === 'status' && $d['value'] === 'publish') {
+                $site[$id] = ['status' => 'publish'] + $page;
+
+                return ['status' => 0, 'body' => ''];
             }
 
             if ($d['op'] === 'discard') {
@@ -152,7 +197,7 @@ return static function (Harness $h): void {
         $conversation = (int) $client->call('conversation.create', $auth + ['title' => 'pages'])['id'];
         $call = static fn (string $method, array $arguments) => (new ReflectionMethod(Handler::class, $method))->invokeArgs($handler, $arguments);
 
-        return ['config' => $app->config(), 'client' => $client, 'auth' => $auth, 'conversation' => $conversation, 'site' => $site, 'pictures' => $pictures, 'shown' => $shown, 'call' => $call, 'db' => $app->database(), 'path' => $made['site'], 'previews' => (string) $app->config()->get('preview_root') ?: $app->config()->requireString('data_dir') . '-preview'];
+        return ['handler' => $handler, 'config' => $app->config(), 'client' => $client, 'auth' => $auth, 'conversation' => $conversation, 'site' => $site, 'pictures' => $pictures, 'shown' => $shown, 'call' => $call, 'db' => $app->database(), 'path' => $made['site'], 'previews' => (string) $app->config()->get('preview_root') ?: $app->config()->requireString('data_dir') . '-preview'];
     };
 
     // What the AI writes in its working copy, as a change ready for review or refused.
@@ -183,7 +228,370 @@ return static function (Harness $h): void {
         $h->assertContains('Eight rooms.', $s['site'][12]['content']);
         $h->assertSame('publish', $s['site'][52]['status']);
         $verb($s, 'change.revert', ['change_id' => $change['id']]);
-        $h->assertSame([$home, 'draft'], [$s['site'][12]['content'], $s['site'][52]['status']]);
+        $h->assertSame($home, $s['site'][12]['content']);
+        $h->assertSame('trash', $s['site'][52]['status'], 'Undo puts a new page nobody touched in the bin.');
+    });
+
+    $h->run('PAGES: AFTER PUBLISH THE SECOND READER IS SHOWN THE NEW PAGE AND TOLD WHETHER A MENU LINKS TO IT', function (Harness $h) use ($setUp, $ai, $verb): void {
+        foreach ([[true, true], [false, true], [false, false]] as [$linked, $page]) {
+            $s = $setUp($h);
+            $seen = new ArrayObject();
+            $menu = '<nav><a href="/about/">About</a>' . ($linked ? '<a class="item" href="https://site.example/?p=52"><span>Dogs</span></a>' : '') . '</nav>';
+            $s['call']('useSeoTransport', [static fn (string $url): array => ['status' => 200, 'headers' => ['HTTP/1.1 200 OK', 'Content-Type: text/html'], 'body' => '<body><header>' . $menu . '</header></body>', 'ms' => 1]]);
+            $s['call']('useImprove', [
+                static fn (array $argv): bool => true,
+                static function (array $job) use ($seen): array {
+                    $seen['pages'] = array_column($job['pages'], 'url');
+
+                    return ['pages' => [], 'error' => 'no browser here'];
+                },
+                static function (string $prompt, string $folder) use ($seen): array {
+                    $seen['difference'] = (string) file_get_contents($folder . '/difference.diff');
+                    $seen['prompt'] = $prompt;
+
+                    return ['text' => '{"delivered":"yes","looks":"ok","safe":"ok","line":"Done.","seen":[],"security":"Words only.","points":[]}'];
+                },
+            ]);
+            $change = $ai($s, [...($page ? ['wordpress:new/page/dogs'] : []), 'wordpress:new/post/one'], ($page ? ['new-page-dogs.html' => "Title: Dogs\n\n<p>Welcome.</p>"] : [])
+                + ['new-post-one.html' => "Title: One\n\n<p>First.</p>"]);
+            $s['db']->execute("INSERT INTO turns (conversation_id, phase, prompt, status, started_at) VALUES (?, 'plan', 'Add a page about dogs to the menu.', 'complete', 1)", [$s['conversation']]);
+            $s['db']->execute('UPDATE changes SET turn_id = ? WHERE id = ?', [$s['db']->lastInsertId(), $change['id']]);
+            $verb($s, 'change.approve', ['change_id' => $change['id']]);
+            $s['call']('runProof', [(int) $verb($s, 'proof.show', ['change_id' => $change['id']])['live']['id']]);
+
+            $h->assertSame(!$page, str_contains($seen['prompt'], 'All it made are drafts'), 'Drafts only: the live page is not to show them.');
+
+            if (!$page) {
+                continue;
+            }
+
+            $h->assertSame(['https://site.example/?p=52'], $seen['pages']);
+            $h->assertContains('New page "Dogs": Publish made it live at https://site.example/?p=52', $seen['difference']);
+            $h->assertContains($linked ? 'a menu on the home page links to it, with the words "Dogs"' : 'the home page has no link to it', $seen['difference']);
+            $h->assertContains('New post "One": saved as a draft in WordPress. No visitor can see it', $seen['difference']);
+        }
+    });
+
+    $h->run('PAGES: A NEW POST STAYS A DRAFT AT PUBLISH UNLESS LIVE WAS ASKED FOR, AND UNDO REMOVES WHAT NOBODY TOUCHED', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/post/one', 'wordpress:new/post/two', 'wordpress:new/post/three'], [
+            'new-post-one.html' => "Title: One\n\n<p>First.</p>",
+            'new-post-two.html' => "Title: Two\n\n<p>Second.</p>",
+            'new-post-three.html' => "Title: Three\nStatus: live\n\n<p>Third.</p>",
+        ]);
+        $h->assertNull($change['refused']);
+        $status = static fn (): array => array_map(static fn (int $id): string => (string) ($s['site'][$id]['status'] ?? 'gone'), [52, 53, 54]);
+        $listed = static fn (int $id): ?array => array_column($verb($s, 'change.list', [])['changes'], 'drafts', 'id')[$id] ?? null;
+        $h->assertNull($listed($change['id']), 'Nothing is published yet.');
+        $h->assertNotContains('Status:', (string) $s['site'][54]['content']);
+        $h->assertContains('not shown to visitors', (string) json_encode($verb($s, 'change.show', ['change_id' => $change['id']])));
+        $said = $verb($s, 'change.approve', ['change_id' => $change['id']])['made_said'];
+        $mixed = $listed($change['id']);
+        $h->assertSame(['Published', false], [$mixed['head'], $mixed['only']], 'One post of the three is live.');
+        $h->assertSame('Visitors cannot see the drafts. You find them in WordPress, under Posts.', $mixed['note']);
+        $h->assertContains('2 new posts saved as drafts in WordPress', $said);
+        $shown = (string) json_encode($verb($s, 'change.show', ['change_id' => $change['id']]));
+        $h->assertContains('saved as a draft at Publish', $shown);
+        $h->assertNotContains('not shown to visitors', $shown, 'The owner may have put it live since.');
+        $h->assertContains('a new post published', strtolower($said));
+        $h->assertSame(['draft', 'draft', 'publish'], $status());
+
+        // A person works on one of them: Undo takes nothing of theirs away.
+        $s['site'][53]['content'] = '<p>My own words.</p>';
+        $undone = $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $h->assertSame(['trash', 'draft', 'trash'], $status());
+        $h->assertContains('was kept', (string) json_encode($undone));
+
+        $again = (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $verb($s, 'change.revert', ['change_id' => $again]);
+        $titles = [];
+
+        foreach ([52, 53, 54, 55, 56] as $id) {
+            isset($s['site'][$id]) && $s['site'][$id]['status'] !== 'trash' && $titles[] = $s['site'][$id]['title'] . ':' . $s['site'][$id]['status'];
+        }
+
+        sort($titles);
+        $h->assertSame(['One:draft', 'Three:publish', 'Two:draft'], $titles, 'Publish again brings them back, each as it was.');
+
+        // Drafts alone are a change too: there is something to read and to publish.
+        $alone = $ai($s, ['wordpress:new/post/four'], ['new-post-four.html' => "Title: Four\n\n<p>Fourth.</p>"]);
+        $h->assertNull($alone['refused']);
+        $answer = $verb($s, 'change.approve', ['change_id' => $alone['id']]);
+        $h->assertSame('A new post saved as a draft in WordPress.', $answer['made_said']);
+        $drafts = ['head' => 'Saved as a draft', 'said' => 'A new post saved as a draft in WordPress.',
+            'note' => 'Visitors cannot see it. You find it in WordPress, under Posts.', 'only' => true];
+        $h->assertSame($drafts, $answer['drafts'], 'Only a draft was made: "Published" would not be true.');
+        $h->assertSame($drafts, $listed($alone['id']), 'The card after the page loads again reads it from the list.');
+        $four = static fn (): array => array_values(array_map(
+            static fn (array $one): string => (string) $one['status'],
+            array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === 'Four')
+        ));
+        $h->assertSame(['draft'], $four());
+        $h->assertSame("The new post is in WordPress's bin.", $verb($s, 'change.revert', ['change_id' => $alone['id']])['made_said']);
+        $h->assertSame(['trash'], $four());
+    });
+
+    $h->run('PAGES: UNDO, PUBLISH AGAIN, UNDO; A KEPT POST THE OWNER PUBLISHED STAYS; WHAT CANNOT BE MADE AS REVIEWED IS NOT PUBLISHED', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $titled = static fn (string $title): array => array_values(array_map(
+            static fn (array $one): string => (string) $one['status'],
+            array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === $title)
+        ));
+        $last = static fn (): int => (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $post = static function (string $name, string $title) use ($s, $ai, $verb): int {
+            $change = $ai($s, ["wordpress:new/post/{$name}"], ["new-post-{$name}.html" => "Title: {$title}\n\n<p>Words of {$name}.</p>"]);
+            $verb($s, 'change.approve', ['change_id' => $change['id']]);
+
+            return $change['id'];
+        };
+
+        // The owner publishes the draft in WordPress, then undoes the change here.
+        $change = $post('one', 'One');
+
+        foreach ($s['site'] as $id => $one) {
+            ($one['title'] ?? '') === 'One' && $s['site'][$id]['status'] = 'publish';
+        }
+
+        $undone = $verb($s, 'change.revert', ['change_id' => $change]);
+        $h->assertSame(['publish'], $titled('One'), 'What the owner put live stays live.');
+        $h->assertContains('left as it is', (string) json_encode($undone));
+
+        // Publish again, then Undo again: nothing of it is left but the bin.
+        $verb($s, 'change.revert', ['change_id' => $post('two', 'Two')]);
+        $verb($s, 'change.revert', ['change_id' => $last()]);
+        $h->assertSame(['trash', 'draft'], $titled('Two'));
+        $verb($s, 'change.revert', ['change_id' => $last()]);
+        $h->assertSame(['trash', 'trash'], $titled('Two'));
+
+        // The CMS saves other words the second time: nobody has read those, so they are not published.
+        $live = $ai($s, ['wordpress:new/page/seven'], ['new-page-seven.html' => "Title: Seven\n\n<p>Words.</p>"]);
+        $verb($s, 'change.approve', ['change_id' => $live['id']]);
+        $verb($s, 'change.revert', ['change_id' => $live['id']]);
+        $again = $last();
+        $s['site']['rewrites'] = true;
+        $h->assertThrows(static fn () => $verb($s, 'change.revert', ['change_id' => $again]), 'saved the words differently');
+        unset($s['site']['rewrites']);
+        $h->assertSame(['trash', 'trash'], $titled('Seven'));
+    });
+
+    $h->run('PAGES: A PAGE THE OWNER TOOK OUT OF THE BIN IS NOT MADE A SECOND TIME BY PUBLISH AGAIN', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $last = static fn (): int => (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $titled = static fn (string $title): array => array_values(array_map(
+            static fn (array $one): string => (string) $one['status'],
+            array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === $title)
+        ));
+        $undone = static function (string $name, string $title) use ($s, $ai, $verb, $last): int {
+            $change = $ai($s, ["wordpress:new/page/{$name}"], ["new-page-{$name}.html" => "Title: {$title}\n\n<p>Words of {$name}.</p>"]);
+            $verb($s, 'change.approve', ['change_id' => $change['id']]);
+            $verb($s, 'change.revert', ['change_id' => $change['id']]);
+
+            return $last();
+        };
+        $restore = static function (string $title, array $more = []) use ($s): void {
+            foreach ($s['site'] as $id => $one) {
+                ($one['title'] ?? '') === $title && $s['site'][$id] = ['status' => 'draft'] + $more + $one;
+            }
+        };
+
+        // As it was: that one is published, and there is still one of it.
+        $undo = $undone('one', 'One');
+        $restore('One');
+        $verb($s, 'change.revert', ['change_id' => $undo]);
+        $h->assertSame(['publish'], $titled('One'));
+        $verb($s, 'change.revert', ['change_id' => $last()]);
+        $h->assertSame(['trash'], $titled('One'), 'Undo takes the same one again.');
+
+        // Worked on since: nothing is made and nothing of theirs is published.
+        $undo = $undone('two', 'Two');
+        $restore('Two', ['content' => '<p>My own words.</p>']);
+        $h->assertThrows(static fn () => $verb($s, 'change.revert', ['change_id' => $undo]), 'put back by hand');
+        $h->assertSame(['draft'], $titled('Two'));
+
+        // Restored and then scheduled, set private or sent for review: never a second one.
+        foreach (['future' => 'Three', 'private' => 'Four', 'pending' => 'Five'] as $state => $title) {
+            $undo = $undone(strtolower($title), $title);
+            $restore($title);
+
+            foreach ($s['site'] as $id => $one) {
+                ($one['title'] ?? '') === $title && $s['site'][$id]['status'] = $state;
+            }
+
+            $h->assertThrows(static fn () => $verb($s, 'change.revert', ['change_id' => $undo]), 'put back by hand');
+            $h->assertSame([$state], $titled($title));
+        }
+    });
+
+    $h->run('PAGES: A NEW PAGE SAVED AFTER THE WAIT IS NOT LEFT LIVE BEHIND "NOTHING WAS PUBLISHED"', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/slow'], ['new-page-slow.html' => "Title: Slow\n\n<p>Words.</p>"]);
+        $s['site']['late'] = true;
+        $h->assertContains('was slow to answer', FeatureFixture::refusalOf(static fn () => $verb($s, 'change.approve', ['change_id' => $change['id']])));
+        $h->assertSame('draft', $s['site'][52]['status'], 'What we say was not published is not on the site.');
+        unset($s['site']['late']);
+
+        // The save that lands later still, or the owner's own press: Publish then has nothing left to do, and Undo works.
+        $s['site'][52] = ['status' => 'publish'] + $s['site'][52];
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $h->assertSame('trash', $s['site'][52]['status']);
+    });
+
+    $h->run('PAGES: PUBLISH AGAIN SAVED AFTER THE WAIT LEAVES NO PAGE LIVE UNSAID AND MAKES NO SECOND ONE', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/slow'], ['new-page-slow.html' => "Title: Slow\n\n<p>Words.</p>"]);
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $undo = (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $s['site']['late'] = true;
+        $h->assertContains('was slow to answer', FeatureFixture::refusalOf(static fn () => $verb($s, 'change.revert', ['change_id' => $undo])));
+        $made = static fn (): array => array_values(array_column(array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === 'Slow'), 'status'));
+        $h->assertSame(['trash', 'draft'], $made());
+        unset($s['site']['late']);
+        $verb($s, 'change.revert', ['change_id' => $undo]);
+        $h->assertSame(['trash', 'publish'], $made());
+    });
+
+    $h->run('PAGES: WHAT THE OWNER PUT LIVE THEMSELVES STAYS LIVE WHEN A LATER PART OF THE PRESS FAILS, AND THE ONE THAT FAILED IS NAMED', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/aa', 'wordpress:new/page/bb'], [
+            'new-page-aa.html' => "Title: Aa\n\n<p>Words of aa.</p>", 'new-page-bb.html' => "Title: Bb\n\n<p>Words of bb.</p>",
+        ]);
+        $s['site'][52] = ['status' => 'publish'] + $s['site'][52];
+        $s['site'][53] = ['content' => '<p>Theirs.</p>'] + $s['site'][53];
+        $said = FeatureFixture::refusalOf(static fn () => $verb($s, 'change.approve', ['change_id' => $change['id']]));
+        $h->assertContains("\u{201C}Bb\u{201D}", $said);
+        $h->assertSame('publish', $s['site'][52]['status'], 'Theirs: this press did not put it there.');
+    });
+
+    $h->run('PAGES: PUBLISH AGAIN THAT FAILS LEAVES EVERY PAGE AS IT FOUND IT: RESTORED BY HAND AS A DRAFT, OR PUT LIVE BY HAND', function (Harness $h) use ($setUp, $ai, $verb): void {
+        foreach (['draft', 'publish'] as $theirs) {
+            $s = $setUp($h);
+            $change = $ai($s, ['wordpress:new/page/aa', 'wordpress:new/page/bb'], [
+                'new-page-aa.html' => "Title: Aa\n\n<p>Words of aa.</p>", 'new-page-bb.html' => "Title: Bb\n\n<p>Words of bb.</p>",
+            ]);
+            $verb($s, 'change.approve', ['change_id' => $change['id']]);
+            $verb($s, 'change.revert', ['change_id' => $change['id']]);
+            $undo = (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+            $s['site'][52] = ['status' => $theirs] + $s['site'][52];
+            $s['site'][53] = ['status' => 'draft', 'content' => '<p>Theirs.</p>'] + $s['site'][53];
+            $h->assertContains('put back by hand', FeatureFixture::refusalOf(static fn () => $verb($s, 'change.revert', ['change_id' => $undo])));
+            $h->assertSame($theirs, $s['site'][52]['status'], "restored as $theirs");
+        }
+    });
+
+    $h->run('PAGES: A CONFLICT PART OF THE WAY THROUGH PUBLISH AGAIN NAMES THE PAGE THAT WAS CHANGED', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/aa', 'wordpress:new/page/bb'], [
+            'new-page-aa.html' => "Title: Aa\n\n<p>Words of aa.</p>", 'new-page-bb.html' => "Title: Bb\n\n<p>Words of bb.</p>",
+        ]);
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        // Theirs, so Undo keeps it as a draft.
+        $s['site'][53] = ['content' => '<p>Theirs.</p>'] + $s['site'][53];
+        $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $undo = (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $s['site'][53] = ['status' => 'draft'] + $s['site'][53];
+        $h->assertContains("\u{201C}Bb\u{201D}", FeatureFixture::refusalOf(static fn () => $verb($s, 'change.revert', ['change_id' => $undo])));
+    });
+
+    $h->run('PAGES: A SAVE OF PUBLISH AGAIN THAT LANDS AFTER THE ANSWER WAS GIVEN UP IS ACCEPTED BY PRESSING IT AGAIN', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/aa'], ['new-page-aa.html' => "Title: Aa\n\n<p>Words.</p>"]);
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $undo = (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+        $s['site']['slower'] = true;
+        $h->assertContains('press Publish again', FeatureFixture::refusalOf(static fn () => $verb($s, 'change.revert', ['change_id' => $undo])));
+        unset($s['site']['slower']);
+        $made = static fn (): array => array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === 'Aa' && $one['status'] === 'draft');
+        $id = (int) array_key_first($made());
+        $s['site'][$id] = ['status' => 'publish'] + $s['site'][$id];
+        $h->assertTrue($verb($s, 'change.undo_check', ['change_id' => $undo])['can_undo'], 'The screen offers the press it asked for.');
+        $verb($s, 'change.revert', ['change_id' => $undo]);
+        $h->assertSame(['trash', 'publish'], array_values(array_column(array_filter((array) $s['site']->getArrayCopy(), static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === 'Aa'), 'status')), 'and no second copy is made');
+    });
+
+    $h->run('PAGES: A SAVE STILL ON ITS WAY KEEPS THE PICTURES OF ITS NEW PAGE WHERE THE PAGE WILL LOOK FOR THEM', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        is_dir($s['previews']) || mkdir($s['previews'], 0750, true);
+        $bytes = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true);
+        $change = $ai($s, ['wordpress:new/page/aa'], ['new-page-aa.html' => "Title: Aa\n\n<!-- wp:image --><figure class=\"wp-block-image\"><img src=\"https://site.example/up/new.png\" alt=\"\"/></figure><!-- /wp:image -->"])['id'];
+        $s['call']('addMedia', [$s['call']('contentBridge', []), $change, 'new.png', $bytes, '', '']);
+        $s['site']['slower'] = true;
+        $h->assertContains('was slow to answer', FeatureFixture::refusalOf(static fn () => $verb($s, 'change.approve', ['change_id' => $change])));
+        $h->assertSame(['media_place'], array_column((array) $s['shown'], 0));
+    });
+
+    $h->run('PAGES: UNDO GOES THROUGH WHEN THE OWNER HAS TAKEN THE NEW PAGE OFF OR BINNED IT', function (Harness $h) use ($setUp, $ai, $verb, $home): void {
+        $s = $setUp($h);
+        $last = static fn (): int => (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id'];
+
+        foreach (['draft' => 52, 'trash' => 53] as $theirs => $id) {
+            $change = $ai($s, ['wordpress:page/12/content', "wordpress:new/page/{$theirs}"], [
+                'page-12.html' => static fn (string $was): string => str_replace('Seven', 'Eight', $was),
+                "new-page-{$theirs}.html" => "Title: Page {$theirs}\n\n<p>Words.</p>",
+            ]);
+            $verb($s, 'change.approve', ['change_id' => $change['id']]);
+            $s['site'][$id] = ['status' => $theirs] + $s['site'][$id];
+            $undone = (string) json_encode($verb($s, 'change.revert', ['change_id' => $change['id']]));
+            $h->assertSame($home, $s['site'][12]['content']);
+            $h->assertSame('trash', $s['site'][$id]['status']);
+            $h->assertNotContains('so it was kept', $undone);
+        }
+
+        // Publish again makes the binned one anew.
+        $verb($s, 'change.revert', ['change_id' => $last()]);
+        $h->assertSame('publish', $s['site'][54]['status']);
+    });
+
+    $h->run('PAGES: WITH THE BIN SWITCHED OFF UNDO STILL TAKES THE PAGE OFF THE SITE AND SAYS WHY IT IS KEPT', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/nobin'], ['new-page-nobin.html' => "Title: Nobin\n\n<p>Words.</p>"]);
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $s['site']['no bin'] = true;
+        $undone = $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $h->assertSame('draft', $s['site'][52]['status']);
+        $h->assertContains('bin is switched off', (string) json_encode($undone));
+        $verb($s, 'change.revert', ['change_id' => (int) $s['db']->selectOne('SELECT MAX(id) AS id FROM changes')['id']]);
+        $h->assertSame('publish', $s['site'][52]['status'], 'Publish again takes the draft that stayed.');
+    });
+
+    $h->run('PAGES: THE AI IS TOLD THAT ITS OWN QUESTION PUTS NO TERMS INTO A NEW PAGE', function (Harness $h) use ($setUp, $ai): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/terms'], ['new-page-terms.html' => "Title: Terms\n\n<p>Words.</p>"]);
+        $h->assertContains('only your question or you supplied stays out', (string) $s['call']('pagesEditBlock', [$change['id']]));
+    });
+
+    $h->run('PAGES: "STATUS: DRAFT" AFTER A BLANK LINE KEEPS A NEW PAGE OFF THE SITE, AND THE LINE IS NOT ON IT', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/page/ten', 'wordpress:new/page/eleven'], [
+            'new-page-ten.html' => "Title: Ten\n\nStatus: draft\n\n<p>Tenth.</p>",
+            'new-page-eleven.html' => "Title: Eleven\n \nStatus: live\n<p>Eleventh.</p>",
+        ]);
+        $h->assertNull($change['refused']);
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $pages = array_column((array) $s['site']->getArrayCopy(), null, 'title');
+        $h->assertSame(['draft', 'publish'], [$pages['Ten']['status'], $pages['Eleven']['status']]);
+        $h->assertNotContains('Status:', $pages['Ten']['content'] . $pages['Eleven']['content']);
+    });
+
+    $h->run('PAGES: THE STATUS LINE COUNTS ONLY DIRECTLY UNDER THE TITLE, AND ONLY "LIVE" OR "DRAFT"', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        $change = $ai($s, ['wordpress:new/post/five'], ['new-post-five.html' => "Title: Five\n\nStatus: live\n\n<p>Fifth.</p>"]);
+        $h->assertNull($change['refused']);
+        $h->assertSame('draft', $s['site'][52]['status']);
+        $h->assertContains('Status: live', (string) $s['site'][52]['content'], 'Words of the post are not taken for an order.');
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $h->assertSame('draft', $s['site'][52]['status']);
+
+        $in = $ai($s, ['wordpress:new/page/eight'], ['new-page-eight.html' => "Title: Eight\n  Status: draft\n\n<p>Eighth.</p>"]);
+        $h->assertNull($in['refused']);
+        $copy = (array) $s['site']->getArrayCopy();
+        $eight = array_values(array_filter($copy, static fn (mixed $one): bool => is_array($one) && ($one['title'] ?? '') === 'Eight'))[0];
+        $h->assertNotContains('Status:', (string) $eight['content']);
+
+        $bad = $ai($s, ['wordpress:new/page/six'], ['new-page-six.html' => "Title: Six\nStatus: private\n\n<p>Sixth.</p>"]);
+        $h->assertContains('neither live nor draft', (string) $bad['refused']);
     });
 
     $h->run('PAGES: SEARCH TITLES ARE KEPT WITH EACH PAGE: THREE DRAFTS WAIT TOGETHER, ONE IS PUBLISHED, ONE DROPPED, ONE UNDONE', function (Harness $h) use ($setUp, $ai, $verb): void {
@@ -1316,6 +1724,17 @@ return static function (Harness $h): void {
         $h->assertSame($home, $s['site'][12]['content']);
     });
 
+    $h->run('PAGES: UNDO KEEPS THE PICTURE OF A NEW PAGE IT PUT IN THE BIN, SO NOTHING IS DELETED FOR GOOD', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $s = $setUp($h);
+        is_dir($s['previews']) || mkdir($s['previews'], 0750, true);
+        $change = $ai($s, ['wordpress:new/page/nine'], ['new-page-nine.html' => "Title: Nine\n\n<!-- wp:image --><figure class=\"wp-block-image\"><img src=\"https://site.example/up/new.png\" alt=\"\"/></figure><!-- /wp:image -->"])['id'];
+        $s['call']('addMedia', [$s['call']('contentBridge', []), $change, 'new.png', (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true), '', '']);
+        $verb($s, 'change.approve', ['change_id' => $change]);
+        // The CMS counts no page in its bin as using a picture. No page on the site shows it, so that is not said.
+        $h->assertSame(['gone' => 0, 'stayed' => 0, 'left' => 0, 'held' => 1], $s['client']->call('change.revert', $s['auth'] + ['change_id' => $change])['pictures']);
+        $h->assertCount(1, (array) $s['pictures']);
+    });
+
     $h->run('PAGES: A WAITING PICTURE USED IN A SMALLER SIZE, OR BY ITS NUMBER ONLY, IS THERE TOO WHEN THE PAGE GOES LIVE', function (Harness $h) use ($setUp, $ai, $verb): void {
         foreach (['<!-- wp:image {"id":4} --><figure class="wp-block-image"><img src="https://site.example/up/new-300x200.png" alt=""/></figure><!-- /wp:image -->', '<!-- wp:image {"id":900} --><figure class="wp-block-image"><img src="https://site.example/up/quay-1024x683.jpg" alt=""/></figure><!-- /wp:image -->'] as $use) {
             $s = $setUp($h);
@@ -1409,5 +1828,34 @@ return static function (Harness $h): void {
         $h->assertNotContains('quay', $now);
         $h->assertContains('alt="Just words"', Handler::swapPicture($home, $hit, null, 'Just words'));
         $h->assertContains('"id":9', Handler::swapPicture($home, $hit, null, 'Just words'));
+    });
+
+    $h->run('PAGES: A MENU IS CHANGED AS THE MENU ITSELF; A PAGE LIST IS EDITED AS THE LINKS IT SHOWS AND UNDO BRINGS IT BACK', function (Harness $h) use ($setUp, $ai, $verb): void {
+        $link = static fn (string $label, string $url): string => '<!-- wp:navigation-link {"label":"' . $label . '","type":"page","url":"' . $url . '","kind":"post-type"} /-->';
+        $list = '<!-- wp:page-list /-->';
+        $listed = $link('About', '/about/') . "\n" . $link('Contact', '/contact/');
+        $s = $setUp($h);
+        $s['site'][20] = ['type' => 'wp_navigation', 'title' => 'Header menu', 'content' => $list, 'listed' => $listed, 'status' => 'publish', 'made' => false, 'builder' => ''];
+
+        $seen = new ArrayObject();
+        $change = $ai($s, ['wordpress:wp_navigation/20/content'], ['wp_navigation-20.html' => static function (string $was) use ($seen): string {
+            $seen['was'] = $was;
+
+            return implode("\n", array_reverse(explode("\n", $was)));
+        }]);
+        $h->assertNull($change['refused']);
+        $h->assertSame($listed, $seen['was'], 'The AI is handed the links, not the list.');
+        $h->assertSame($list, $s['site'][20]['content'], 'Not before Publish.');
+        $verb($s, 'change.approve', ['change_id' => $change['id']]);
+        $h->assertSame($link('Contact', '/contact/') . "\n" . $link('About', '/about/'), $s['site'][20]['content']);
+        $verb($s, 'change.revert', ['change_id' => $change['id']]);
+        $h->assertSame($list, $s['site'][20]['content'], 'Undo puts the page list back.');
+
+        // Handed over and left as it was: nothing to publish, and the list stays a list.
+        $same = $ai($s, ['wordpress:wp_navigation/20/content'], []);
+        $h->assertSame(0, (int) $s['db']->selectOne('SELECT COUNT(*) AS n FROM change_content WHERE change_id = ?', [$same['id']])['n']);
+
+        $block = new ReflectionMethod(Handler::class, 'menusBlock');
+        $h->assertContains('Appearance, Menus', (string) $block->invokeArgs($s['handler'], ['', true]));
     });
 };

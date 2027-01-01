@@ -63,6 +63,29 @@ return static function (Harness $h): void {
         $h->assertSame(1, count($f['client']->call('plan.show', $f['owner']['auth'] + ['plan_id' => $one['plan_id']])['groups']));
     });
 
+    $h->run('OFFER: THE PAGES THAT GET THEIR PICTURES\' WORDS ARE COUNTED BY THE SUGGESTION AS THE PLAN COUNTS THEM', function (Harness $h) use ($setUp): void {
+        [$f, $chat] = $setUp($h);
+        $address = static fn (int $id): string => "https://site.example/up/p$id.jpg";
+        $page = static fn (int $id, int $picture): array => ['id' => $id, 'type' => 'page', 'title' => "Page $id",
+            'url' => "https://site.example/page-$id/", 'words' => "Words of page $id. " . str_repeat("About thing $id and no other. ", 8), 'length' => 300,
+            'bare' => [['src' => $address($picture), 'id' => $picture]]];
+        $f['handler']->useContentTransport(static fn (): array => ['status' => 200, 'body' => (string) json_encode([
+            'ok' => true, 'next' => 0, 'total' => 3, 'images' => 2, 'search' => false, 'items' => [$page(1, 11), $page(2, 11), $page(3, 12)],
+            'pictures' => [['id' => 11, 'name' => 'p11', 'url' => $address(11), 'alt' => ''], ['id' => 12, 'name' => 'p12', 'url' => $address(12), 'alt' => '']],
+        ])]);
+
+        $offers = $f['client']->call('offer.list', $f['owner']['auth'])['offers'];
+        $h->assertSame('See the 5 things worth fixing', $offers[0]['words']);
+        $h->assertSame('Describe 2 pictures, on 3 pages too', $offers[1]['words']);
+
+        foreach ($offers as $offer) {
+            $made = $f['client']->call('offer.plan', $f['owner']['auth'] + ['conversation_id' => $chat, 'request' => $offer['words'], 'offer' => true, 'only' => $offer['only']]);
+            $plan = $f['client']->call('plan.show', $f['owner']['auth'] + ['plan_id' => $made['plan_id']]);
+            $h->assertSame(5, $plan['total']);
+            $h->assertSame(5, $plan['groups'][0]['total']);
+        }
+    });
+
     $h->run('OFFER: ANOTHER PERSON\'S CONVERSATION IS NOT GIVEN A PLAN', function (Harness $h) use ($setUp): void {
         [$f, $chat] = $setUp($h);
         $refused = FeatureFixture::refusalOf(static fn () => $f['client']->call('offer.plan', $f['editor']['auth'] + ['conversation_id' => $chat, 'request' => 'x']));

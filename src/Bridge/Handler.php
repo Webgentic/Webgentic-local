@@ -52,6 +52,7 @@ final class Handler
     use PageTools;
     use JobTools;
     use PlanTools;
+    use PlanPictureTools;
     use OfferTools;
     use PlanAskTools;
     use PullTools;

@@ -13,6 +13,7 @@ use Webgentic\Local\Change\Stage;
 use Webgentic\Local\Change\SyntaxCheck;
 use Webgentic\Local\Cms\ContentBridge;
 use Webgentic\Local\Cms\PageMarkup;
+use Webgentic\Local\Plan\Checks;
 use Webgentic\Local\Plan\PlanReply;
 use Webgentic\Local\Plan\Unasked;
 
@@ -48,11 +49,21 @@ trait PlanTools
 
     private const PLAN_LEFT_BY_YOU = 'Left out by you.';
 
+    /** Starts the reason of a thing that waits to be asked for once more: it is never asked a third time. */
+    private const PLAN_AGAIN = 'Asked again: ';
+
+    private const PLAN_TAKES_OFF = 'It would remove or replace a link or button. Ask for it alone.';
+
+    private const PLAN_POSTS_ONLY = 'Only a published post without a password can be taken off your site here.';
+
+    /** Why a group that takes a post off the site starts unticked, as the owner reads it. */
+    private const PLAN_OFF_SITE = 'It takes posts off your site: a link to one of them will show "not found". They are kept in WordPress as drafts, and Undo puts them back.';
+
     private const PLAN_DAY_USED = 'You have sent the most requests the owner allows in a day. Start this tomorrow, or ask the owner to raise the limit.';
 
     /** A thing a plan may change. An allow-list: prices, stock and orders are not in it. */
     private const PLAN_REF = '#^(?:(?:product|page|post|node|article)/[1-9][0-9]{0,18}/(?:content|title|search_title|search_description)'
-        . '|product/[1-9][0-9]{0,18}/(?:excerpt|category)|attachment/[1-9][0-9]{0,18}/alt|file/[^\\x00-\\x1f\\\\]{1,300})$#D';
+        . '|(?:page|post|product)/[1-9][0-9]{0,18}/status|product/[1-9][0-9]{0,18}/(?:excerpt|category)|(?:product_cat|category)/[1-9][0-9]{0,18}/name|attachment/[1-9][0-9]{0,18}/(?:alt|weight)|file/[^\\x00-\\x1f\\\\]{1,300})$#D';
 
     /** @var array{0: string, 1: string}|null the piece the website would not save at the last publish, and why */
     private ?array $planRefused = null;
@@ -80,7 +91,7 @@ trait PlanTools
             throw new UserFacingException('The last answer holds no plan in groups.');
         }
 
-        return $this->planKeep($conversationId, self::oneLine($payload['title'] ?? null, 80), self::oneLine($payload['request'] ?? null, 2000), $groups, PlanReply::forYou($reply), (int) $turn['id']);
+        return $this->planKeep($conversationId, self::oneLine($payload['title'] ?? null, 80), self::oneLine($payload['request'] ?? null, 2000), $groups, PlanReply::forYou($reply), (int) $turn['id'], PlanReply::place($reply));
     }
 
     /**
@@ -90,12 +101,76 @@ trait PlanTools
      * @param list<array{name: string, why: string, ticked: bool, off: string, each: string, check: string, refs: list<string>}> $groups
      * @param list<array{what: string, where: string}> $you what only the owner can do
      * @param int $turnId the answer it was taken from, under which the drawer draws it
+     * @param array{words: list<string>, refs: list<string>} $place as PlanReply::place() reads it
      * @return array<string, mixed> planShow()
      */
-    private function planKeep(int $conversationId, string $title, string $request, array $groups, array $you = [], int $turnId = 0): array
+    private function planKeep(int $conversationId, string $title, string $request, array $groups, array $you = [], int $turnId = 0, array $place = ['words' => [], 'refs' => []]): array
     {
         // The site is listed again only when a group names a check.
         $checks = $this->planChecks !== [] || array_filter(array_column($groups, 'check')) === [] ? $this->planChecks : $this->planChecksNow();
+        ['parts' => $parts, 'refused' => $refused, 'over' => $over, 'barred' => $barred] = self::planSplit($groups, $checks);
+
+        if ($over !== []) {
+            $refused[] = number_format(count($over)) . ' more were left out: a plan holds ' . number_format(self::PLAN_ITEMS_MAX) . '.';
+        }
+
+        if ($barred !== []) {
+            $refused[] = number_format(count($barred)) . ' named things are not ones a plan may change, so they were left out.';
+        }
+
+        if ($parts === []) {
+            throw new UserFacingException('The plan names nothing on this site that may be changed. ' . implode(' ', $refused));
+        }
+
+        $planId = 0;
+        $things = $this->planThings() ?? ['items' => [], 'pictures' => []];
+        $parts = self::planShowing($parts, $things);
+        $names = array_column($things['items'], 'title', 'ref') + array_column($things['pictures'], 'name', 'ref');
+
+        foreach ($this->contentBridge() === null ? [] : $this->planCategoryList() as $category) {
+            $names['product_cat/' . $category['id']] = $category['name'];
+        }
+
+        $placeLine = $this->planPlaceLine($place, $things);
+
+        $this->db->transaction(function () use ($conversationId, $turnId, $title, $request, $parts, $refused, $you, $names, $placeLine, &$planId): void {
+            $this->db->execute(
+                'INSERT INTO plans (conversation_id, turn_id, title, request, why, you, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$conversationId, $turnId, $title !== '' ? $title : self::shortText($request, 60), $request, implode(' ', $refused),
+                    (string) json_encode($you, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $this->clock->now()]
+            );
+            $planId = $this->db->lastInsertId();
+
+            foreach ($parts as $at => $group) {
+                $this->db->execute(
+                    'INSERT INTO plan_groups (plan_id, position, name, why, how, off, ticked) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [$planId, $at + 1, $group['name'], self::planWhy($group), $group['each'] . (preg_grep('#/search_description$#D', $group['refs']) === [] ? '' : $placeLine), $group['off'], $group['ticked'] ? 1 : 0]
+                );
+                $groupId = $this->db->lastInsertId();
+
+                foreach ($group['refs'] as $ref) {
+                    $this->db->execute('INSERT INTO plan_items (group_id, ref, label) VALUES (?, ?, ?)', [$groupId, $ref, $this->planLabel($ref, $names)]);
+                }
+
+                foreach ($group['follows'] ?? [] as $ref) {
+                    $this->db->execute('INSERT INTO plan_items (group_id, ref, label, line) VALUES (?, ?, ?, ?)', [$groupId, $ref, $this->planLabel($ref, $names), self::PLAN_FOLLOWS]);
+                }
+            }
+        });
+
+        return $this->planOf($planId);
+    }
+
+    /**
+     * The parts a plan of these groups holds: only what a plan may change, as many as a plan holds,
+     * and a long group in several. A suggestion's size is counted from the same parts.
+     *
+     * @param list<array<string, mixed>>           $groups as planKeep() takes them
+     * @param array<string, \Closure(): list<string>> $checks those a group may name
+     * @return array{parts: list<array<string, mixed>>, refused: list<string>, over: array<string, true>, barred: array<string, true>}
+     */
+    private static function planSplit(array $groups, array $checks): array
+    {
         $parts = [];
         $refused = [];
         $total = 0;
@@ -128,6 +203,12 @@ trait PlanTools
                 }
             }
 
+            // Whatever the AI recommends, nothing comes off the site until the owner ticks it.
+            if (preg_grep('#/status$#D', $mine) !== []) {
+                $group['ticked'] = false;
+                $group['off'] = self::PLAN_OFF_SITE;
+            }
+
             $chunks = array_chunk($mine, self::PLAN_GROUP_MAX);
 
             foreach ($chunks as $i => $chunk) {
@@ -135,42 +216,15 @@ trait PlanTools
             }
         }
 
-        if ($over !== []) {
-            $refused[] = number_format(count($over)) . ' more were left out: a plan holds ' . number_format(self::PLAN_ITEMS_MAX) . '.';
-        }
+        return ['parts' => $parts, 'refused' => $refused, 'over' => $over, 'barred' => $barred];
+    }
 
-        if ($barred !== []) {
-            $refused[] = number_format(count($barred)) . ' named things are not ones a plan may change, so they were left out.';
-        }
-
-        if ($parts === []) {
-            throw new UserFacingException('The plan names nothing on this site that may be changed. ' . implode(' ', $refused));
-        }
-
-        $planId = 0;
-        $names = $this->planNames();
-        $this->db->transaction(function () use ($conversationId, $turnId, $title, $request, $parts, $refused, $you, $names, &$planId): void {
-            $this->db->execute(
-                'INSERT INTO plans (conversation_id, turn_id, title, request, why, you, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [$conversationId, $turnId, $title !== '' ? $title : self::shortText($request, 60), $request, implode(' ', $refused),
-                    (string) json_encode($you, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $this->clock->now()]
-            );
-            $planId = $this->db->lastInsertId();
-
-            foreach ($parts as $at => $group) {
-                $this->db->execute(
-                    'INSERT INTO plan_groups (plan_id, position, name, why, how, off, ticked) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    [$planId, $at + 1, $group['name'], $group['why'], $group['each'], $group['off'], $group['ticked'] ? 1 : 0]
-                );
-                $groupId = $this->db->lastInsertId();
-
-                foreach ($group['refs'] as $ref) {
-                    $this->db->execute('INSERT INTO plan_items (group_id, ref, label) VALUES (?, ?, ?)', [$groupId, $ref, $this->planLabel($ref, $names)]);
-                }
-            }
-        });
-
-        return $this->planOf($planId);
+    /** A group's reason as the card shows it: a category's new name also shows away from where it was asked for. @param array<string, mixed> $group */
+    private static function planWhy(array $group): string
+    {
+        return preg_grep('#/name$#D', $group['refs']) === []
+            ? $group['why']
+            : trim($group['why'] . ' The name changes wherever the site lists this category, menus too. A name typed by hand into a menu or page stays.');
     }
 
     /** The plan, checked to be this person's. @param array<string, mixed> $payload @return array<string, mixed> */
@@ -243,7 +297,8 @@ trait PlanTools
             foreach ($this->db->select('SELECT * FROM plan_items WHERE group_id = ? ORDER BY id LIMIT ?', [$id, $groupId > 0 ? self::PLAN_ITEMS_MAX : self::PLAN_SHOWN]) as $item) {
                 $items[] = [
                     'id' => (int) $item['id'], 'ref' => (string) $item['ref'], 'label' => (string) $item['label'], 'line' => (string) $item['line'],
-                    'state' => $this->planItemState($item, $drafts), 'why' => (string) $item['why'], 'change_id' => (int) $item['change_id'],
+                    'state' => $this->planItemState($item, $drafts), // Why a thing was asked again is not said while it waits.
+                    'why' => str_starts_with((string) $item['why'], self::PLAN_AGAIN) ? '' : (string) $item['why'], 'change_id' => (int) $item['change_id'],
                 ];
             }
 
@@ -256,8 +311,16 @@ trait PlanTools
                 $sum[$name] += $n;
             }
 
+            // How many posts a press of Publish would take off the site: the card asks before it does.
+            // Read from the drafts themselves: one changed in chat may leave a post on the site.
+            $takes = (int) ($this->db->selectOne(
+                "SELECT COUNT(*) AS n FROM change_content c JOIN changes h ON h.id = c.change_id WHERE h.status = 'proposed' AND c.ref LIKE '%/status'
+                 AND c.made = '' AND c.after_value = 'draft' AND c.change_id IN (SELECT change_id FROM plan_items WHERE group_id = ?)",
+                [$id]
+            )['n'] ?? 0);
+
             $groups[] = [
-                'id' => $id, 'name' => (string) $group['name'], 'why' => (string) $group['why'], 'off' => (string) $group['off'],
+                'id' => $id, 'takes' => $takes, 'name' => (string) $group['name'], 'why' => trim($group['why'] . ' ' . $this->planShownOn($id, $drafts)), 'off' => (string) $group['off'],
                 'ticked' => $ticked, 'stopped' => $stopped, 'state' => self::planGroupState($mine, $ticked, $stopped, (string) $plan['state']),
                 'total' => array_sum($mine), 'ready' => $mine['review'] ?? 0, 'live' => $mine['live'] ?? 0, 'failed' => $mine['failed'] ?? 0,
                 'counts' => $mine, 'sum' => $part, 'items' => $items, 'because' => $because[$id] ?? null,
@@ -668,19 +731,38 @@ trait PlanTools
     private function planBatch(int $planId, string $worker, array $group, int $broken = 0): bool
     {
         $groupId = (int) $group['id'];
+        // Kept at the end of what to do with each thing, and no part of it.
+        $this->planPlace[$planId] = PlanReply::place((string) $group['how']);
+        $group['how'] = (string) preg_replace('/\nPLACE:[^\n]*$/D', '', (string) $group['how']);
         $started = $this->db->selectOne("SELECT id FROM plan_items WHERE group_id = ? AND state = 'made' LIMIT 1", [$groupId]) !== null;
         // After an answer that could not be read, fewer things to a turn: one bad one stops fewer.
-        $size = max(1, ($started ? self::PLAN_ITEMS_A_TURN : self::PLAN_EXAMPLES) >> (2 * $broken));
+        // A post to take off is not written by the AI, so there are no examples to wait for.
+        $offSite = $this->db->selectOne("SELECT id FROM plan_items WHERE group_id = ? AND state = 'todo' AND (ref LIKE '%/status' OR ref LIKE '%/weight') LIMIT 1", [$groupId]) !== null;
+        $size = max(1, ($started || $offSite ? self::PLAN_ITEMS_A_TURN : self::PLAN_EXAMPLES) >> (2 * $broken));
         $rows = $this->db->select("SELECT * FROM plan_items WHERE group_id = ? AND state = 'todo' ORDER BY id LIMIT " . $size, [$groupId]);
         $files = 0;
         $rows = array_filter($rows, static function (array $row) use (&$files): bool {
             return !str_starts_with((string) $row['ref'], 'file/') || ++$files <= self::PLAN_FILES_A_TURN;
         });
+        // Pages filled from their pictures' words wait until the AI has written those.
+        $asked = array_filter($rows, static fn (array $row): bool => $row['line'] !== self::PLAN_FOLLOWS);
+
+        if ($asked === []) {
+            return $this->planFollow($planId, $worker, $group, $rows);
+        }
+
+        $rows = $asked;
         $top = $this->planTop($planId);
         $read = [];
+        $takes = [];
 
         foreach ($rows as $row) {
             $id = (int) $row['id'];
+
+            // Kept with the item, so a worker that takes over knows it too.
+            if (str_starts_with((string) $row['why'], self::PLAN_AGAIN)) {
+                $this->planAgain[$id] = substr((string) $row['why'], strlen(self::PLAN_AGAIN));
+            }
             // Left out by a press since the rows were fetched: it is not made.
             if ($this->db->execute("UPDATE plan_items SET state = 'making' WHERE id = ? AND state = 'todo'", [$id]) !== 1) {
                 continue;
@@ -707,7 +789,30 @@ trait PlanTools
                     throw new UserFacingException($e->getMessage());
                 }
 
-                $this->planFail($id, 'It could not be read: ' . $e->getMessage());
+                $this->planFail($id, str_ends_with((string) $row['ref'], '/status') ? self::PLAN_POSTS_ONLY : 'It could not be read: ' . $e->getMessage());
+
+                continue;
+            }
+
+            // Taking off is the server's own value: the AI only named it.
+            if ($item['field'] === 'status') {
+                if ($item['type'] !== 'post' || $item['value'] !== 'publish') {
+                    $this->planFail($id, self::PLAN_POSTS_ONLY);
+                } else {
+                    $takes[$id] = [['label' => self::contentLabel(['field' => 'content'] + $item) . ', taken off',
+                        'line' => 'Off your site, kept in WordPress as a draft.'] + $item, 'draft'];
+                }
+
+                continue;
+            }
+
+            // The server's own work too: WordPress makes the copies when it is published.
+            if ($item['field'] === 'weight') {
+                if ($item['value'] !== 'as uploaded') {
+                    $this->planFail($id, 'It is lighter already.');
+                } else {
+                    $takes[$id] = [['line' => self::weightLine($item)] + $item, 'lighter'];
+                }
 
                 continue;
             }
@@ -732,6 +837,10 @@ trait PlanTools
             } else {
                 $read[$id] = $item;
             }
+        }
+
+        if ($takes !== []) {
+            $this->planDraft($planId, $group, $takes, $worker);
         }
 
         if ($read === []) {
@@ -792,6 +901,10 @@ trait PlanTools
 
             $plain = !in_array($item['field'], ['content', 'excerpt'], true);
 
+            if (!$plain && is_string($text)) {
+                $text = self::planLinks((string) $item['value'], $text, $this->planPaths($planId));
+            }
+
             if ($item['field'] === 'category' && $text !== null) {
                 $text = self::planCategories($text, $item['choose'] ?? []);
 
@@ -805,27 +918,106 @@ trait PlanTools
             }
 
             if (!is_string($text) || trim($text) === '') {
-                $this->planFail($id, 'The AI gave no words for it.');
+                $this->planFail($id, $this->planAgain[$id] ?? 'The AI gave no words for it.');
             } elseif ($text === $item['value']) {
-                $this->planFail($id, 'Nothing to change.');
+                $this->planFail($id, $this->planAgain[$id] ?? 'Nothing to change.');
             } elseif (
                 ($problem = $plain ? (strpbrk($text, '<>') !== false ? 'it is not plain words' : null)
                 : PageMarkup::problem($item['value'], $text, [])) !== null
             ) {
                 // The same rule a page written in the drawer is held to.
-                $this->planFail($id, 'Not kept: ' . $problem . '.');
-            } elseif ($item['field'] !== 'category' && ($unread = Unasked::problem((string) $item['field'], (string) $item['value'], $text, $this->siteHosts())) !== null) {
-                $this->planFail($id, $unread);
+                $this->planRefuse($id, 'Not kept: ' . $problem . '.');
+            } elseif (!$plain && !self::planRemoves($group) && Unasked::takesOff((string) $item['value'], $text)) {
+                $this->planRefuse($id, self::PLAN_TAKES_OFF);
+            } elseif ($item['field'] !== 'category' && ($unread = Unasked::problem((string) $item['field'], (string) $item['value'], $text, $this->siteHosts(), $this->siteCodes((string) $item['value'], (string) ($item['url'] ?? '')), $this->planNumbers($planId))) !== null) {
+                $this->planRefuse($id, $unread);
+            } elseif (!$plain && self::planTellsName($text) && !self::planTellsName((string) $item['value'])) {
+                $this->planRefuse($id, 'Not kept: it speaks of its name, which tells a visitor nothing. Say the thing itself, or leave that out.');
+            } elseif (!isset($this->planAgain[$id]) && ($unplaced = $this->planUnplaced($planId, $item, $text)) !== null) {
+                // Asked once; a description that still does not is better than none.
+                $this->planRefuse($id, $unplaced);
             } else {
                 $new[$id] = [$item, $text];
             }
         }
+
+        $new = $this->planDistinct($planId, $group, $new);
 
         if ($new !== []) {
             $this->planDraft($planId, $group, $new, $worker);
         }
 
         return true;
+    }
+
+    /** @param array<string, mixed> $group does it say that its work is to take something off? */
+    private static function planRemoves(array $group): bool
+    {
+        return str_starts_with((string) ($group['off'] ?? ''), \Webgentic\Local\Plan\PlanReply::REMOVES);
+    }
+
+    /**
+     * Where a link or button that goes nowhere may be pointed: this site's pages, as "name: path".
+     *
+     * @param array<string, mixed> $site what was read of the site for this plan
+     * @param array<int, array<string, mixed>> $read the things the writer is given
+     */
+    private static function planAddresses(array $site, array $read): string
+    {
+        $presses = 0;
+
+        foreach ($read as $item) {
+            $presses += $item['field'] === 'content' || $item['field'] === 'file' ? Unasked::presses((string) $item['value'])[1] : 0;
+        }
+
+        $pages = [];
+
+        foreach ($presses === 0 ? [] : (array) ($site['items'] ?? []) as $row) {
+            $url = (string) ($row['url'] ?? '');
+            $query = (string) parse_url($url, PHP_URL_QUERY);
+
+            if ($url !== '' && count($pages) < 100) {
+                $pages[] = self::oneLine((string) ($row['title'] ?? ''), 100) . ': ' . ((string) parse_url($url, PHP_URL_PATH) ?: '/') . ($query === '' ? '' : '?' . $query);
+            }
+        }
+
+        return implode("\n", $pages);
+    }
+
+    /**
+     * Where a link that went nowhere may lead: the path of each address read for this plan as one
+     * a visitor can see, the posts page and the shop's own among them.
+     *
+     * @return list<string>
+     */
+    private function planPaths(int $planId): array
+    {
+        $paths = [];
+
+        $site = $this->planSite[$planId] ?? [];
+
+        foreach ([...array_column((array) ($site['items'] ?? []), 'url'), ...(array) ($site['others'] ?? [])] as $url) {
+            $url = (string) $url;
+            $query = (string) parse_url($url, PHP_URL_QUERY);
+
+            if ($url !== '') {
+                $paths[] = ((string) parse_url($url, PHP_URL_PATH) ?: '/') . ($query === '' ? '' : '?' . $query);
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * The shortcodes that words in brackets must not be, to be taken out as filler: none with no
+     * CMS at all, null when the CMS did not say. Asking loads a page of the site, so words with
+     * no bracket in them are not asked about: they hold no filler.
+     *
+     * @return list<string>|null
+     */
+    private function siteCodes(string $old, string $page = ''): ?array
+    {
+        return $this->adapter->id() === 'plainphp' || !str_contains($old, '[') ? [] : $this->contentBridge()?->shortcodes($page);
     }
 
     /**
@@ -854,33 +1046,338 @@ trait PlanTools
         return $ids === [] ? null : implode(',', $ids);
     }
 
+    /**
+     * Words that another thing has already are no words of this one: it waits and is asked for
+     * once more, told what to differ from; the same again, it is left out. Words the owner gave
+     * to be put there are not judged, nor is a small mend of words that were alike already.
+     * Taken are the words the site shows and those in a draft of this plan that is still live.
+     *
+     * @param array<string, mixed> $group
+     * @param array<int, array{0: array<string, mixed>, 1: mixed}> $new the thing and its new words, by item id
+     * @return array<int, array{0: array<string, mixed>, 1: mixed}> the ones whose words are their own
+     */
+    private function planDistinct(int $planId, array $group, array $new): array
+    {
+        $of = static fn (string $ref): string => implode('/', array_slice(explode('/', $ref), 0, 2));
+        $request = (string) $this->db->selectOne('SELECT request FROM plans WHERE id = ?', [$planId])['request'];
+        $owner = ' ' . self::planWords($request . ' ' . $group['how']) . ' ';
+        $has = static fn (string $w): bool => str_contains($owner, ' ' . $w . ' ');
+        // The owner's words as they stand, or a line of theirs with each thing's name put into it.
+        $given = static function (string $text, string $name = '') use ($has): bool {
+            $w = self::planWords($text);
+            $name = self::planWords($name);
+
+            if ($w === '' || $has($w)) {
+                return $w !== '';
+            }
+
+            if ($name === '' || !str_contains(" $w ", " $name ")) {
+                return false;
+            }
+
+            $around = array_values(array_filter(array_map('trim', explode(" $name ", " $w ")), static fn (string $one): bool => $one !== ''));
+
+            return $around !== [] && array_filter($around, static fn (string $one): bool => !$has($one)) === []
+                && max(array_map(static fn (string $one): int => substr_count($one, ' '), $around)) >= 2;
+        };
+        // By field and thing: what it says as the site and this plan leave it, and what it said before.
+        $names = $says = $before = $taken = [];
+
+        foreach ((array) ($this->planSite[$planId]['items'] ?? []) as $row) {
+            $names[(string) $row['ref']] = (string) ($row['title'] ?? '');
+
+            foreach (self::PLAN_OWN as $field => $key) {
+                $says[$field][(string) $row['ref']] = $before[$field][(string) $row['ref']] = self::planPlain((string) ($row[$key] ?? ''));
+            }
+        }
+
+        $first = [];
+
+        foreach (
+            $this->db->select(
+                "SELECT i.ref, cc.before_value, cc.after_value FROM plan_items i JOIN plan_groups g ON g.id = i.group_id
+             JOIN changes c ON c.id = i.change_id AND c.status IN ('proposed', 'applied')
+             JOIN change_content cc ON cc.change_id = i.change_id AND cc.path = ? || i.ref
+             WHERE g.plan_id = ? AND i.state = 'made' ORDER BY i.change_id",
+                [$this->contentPath(''), $planId]
+            ) as $made
+        ) {
+            $field = (string) substr((string) strrchr((string) $made['ref'], '/'), 1);
+            $thing = $of((string) $made['ref']);
+            $says[$field][$thing] = self::planPlain((string) $made['after_value']);
+
+            if (!isset($first[$field][$thing])) {
+                $first[$field][$thing] = true;
+                $before[$field][$thing] = self::planPlain((string) $made['before_value']);
+            }
+        }
+
+        $take = static function (string $field, string $thing, string $words) use (&$taken, &$names): void {
+            foreach (self::planSame($words, $names[$thing] ?? '') as $same) {
+                $taken[$field][$same][$thing] = $words;
+            }
+        };
+
+        // What this turn writes over is no longer taken, unless its new words are refused.
+        foreach ($new as [$item]) {
+            $field = (string) $item['field'];
+            $thing = $of((string) $item['ref']);
+            $names[$thing] = (string) $item['title'];
+            $before[$field][$thing] = self::planPlain((string) $item['value']);
+            unset($says[$field][$thing]);
+        }
+
+        foreach ($says as $field => $things) {
+            foreach ($things as $thing => $words) {
+                $take($field, (string) $thing, $words);
+            }
+        }
+
+        foreach ($new as $id => [$item, $text]) {
+            $field = (string) $item['field'];
+
+            if (!isset(self::PLAN_OWN[$field])) {
+                continue;
+            }
+
+            $thing = $of((string) $item['ref']);
+            $plain = self::planPlain((string) $text);
+            $old = $before[$field][$thing];
+            $others = [];
+
+            foreach ($given($plain, $names[$thing]) ? [] : self::planSame($plain, $names[$thing]) as $same) {
+                $others += array_diff_key($taken[$field][$same] ?? [], [$thing => true]);
+            }
+
+            if ($others !== [] && $old !== '') {
+                $kept = similar_text($old, $plain);
+                // Nearly all the old words stay, and little is new or what is new the owner gave. Or some
+                // stay and every word put in is the owner's.
+                $now = explode(' ', self::planWords($plain));
+                $put = array_diff($now, explode(' ', self::planWords($old)));
+                $mend = ($kept >= 0.8 * strlen($old) && ($kept >= 0.8 * strlen($plain)
+                    || (str_contains($plain, $old) && $given(str_replace($old, ' ', $plain)))))
+                    || ($put !== [] && count($put) < count($now) && array_filter($put, static fn (string $w): bool => !$has($w)) === []);
+
+                foreach ($mend ? $others : [] as $other => $words) {
+                    $theirs = $before[$field][$other] ?? '';
+
+                    // The same text is not measured: on a long one that costs, and a shop can hold hundreds.
+                    if ($theirs === $old || similar_text($old, $theirs) >= 0.8 * max(strlen($old), strlen($theirs))) {
+                        unset($others[$other]);
+                    }
+                }
+            }
+
+            if ($others === []) {
+                $take($field, $thing, $plain);
+
+                continue;
+            }
+
+            $other = (string) array_key_first($others);
+            $words = (string) reset($others);
+            unset($new[$id]);
+            $take($field, $thing, $old);
+
+            if (isset($this->planDiffer[$id])) {
+                $this->db->execute(
+                    "UPDATE plan_items SET state = 'left_out', why = ? WHERE id = ?",
+                    [self::oneLine('The same words as ' . (($names[$other] ?? '') !== '' ? $names[$other] : $other) . '. Ask for it alone.', 300), $id]
+                );
+            } else {
+                $this->planDiffer[$id] = [mb_substr($words, 0, 600)];
+                $this->db->execute("UPDATE plan_items SET state = 'todo' WHERE id = ? AND state = 'making'", [$id]);
+            }
+        }
+
+        return $new;
+    }
+
+    private static function planPlain(string $text): string
+    {
+        $text = html_entity_decode(strip_tags(str_replace('<', ' <', $text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return mb_substr(trim((string) preg_replace('/[\s\x{00a0}]+/u', ' ', mb_scrub($text, 'UTF-8'))), 0, 1200);
+    }
+
+    /** One case and words only. */
+    private static function planWords(string $text): string
+    {
+        return trim((string) preg_replace('/[^\p{L}\p{M}\p{N}]+/u', ' ', mb_strtolower(self::planPlain($text))));
+    }
+
+    /**
+     * What a text is compared by: as it stands, and without the thing's own name. A match on
+     * either is the same text. None for a text too short to judge.
+     *
+     * @return list<string>
+     */
+    private static function planSame(string $text, string $name): array
+    {
+        $whole = ' ' . self::planWords($text) . ' ';
+        $name = self::planWords($name);
+        $keys = [];
+
+        // A site's own list holds the start of a long text only, so the starts are compared.
+        foreach (['whole ' => $whole, 'unnamed ' => $name === '' ? $whole : str_replace(' ' . $name . ' ', ' ', $whole)] as $kind => $level) {
+            $level = trim($level);
+
+            if (substr_count($level, ' ') >= 3) {
+                $keys[] = $kind . mb_substr($level, 0, 900);
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * The place as it is kept with a group: only names the site itself uses, so none is made up.
+     *
+     * @param array{words: list<string>, refs: list<string>} $place
+     * @param array<string, mixed> $things what was read of the site
+     */
+    private function planPlaceLine(array $place, array $things): string
+    {
+        if ($place['words'] === [] || $place['refs'] === []) {
+            return '';
+        }
+
+        $site = '';
+
+        foreach ((array) ($things['items'] ?? []) as $row) {
+            $site .= ' ' . ($row['title'] ?? '') . ' ' . ($row['words'] ?? '') . ' ' . ($row['excerpt'] ?? '');
+        }
+
+        if ($this->adapter->id() === 'plainphp') {
+            $pages = 0;
+
+            foreach ($this->textFiles(['php', 'phtml', 'html', 'htm']) as $file) {
+                if (++$pages > 200) {
+                    break;
+                }
+
+                $site .= ' ' . strip_tags(str_replace('<', ' <', (string) file_get_contents($file)));
+            }
+        }
+
+        $words = array_filter($place['words'], static fn (string $w): bool => self::planNames($site, $w));
+
+        return $words === [] ? '' : "\nPLACE: " . implode(', ', $words) . ' | ' . implode(', ', $place['refs']);
+    }
+
+    /**
+     * Why a search description of a page that offers something does not yet do its work.
+     *
+     * @param array<string, mixed> $item
+     */
+    private function planUnplaced(int $planId, array $item, string $text): ?string
+    {
+        $place = $this->planPlace[$planId] ?? ['words' => [], 'refs' => []];
+        $ref = implode('/', array_slice(explode('/', (string) $item['ref']), 0, 2));
+
+        if ($item['field'] !== 'search_description' || $place['words'] === [] || !in_array($ref, $place['refs'], true)) {
+            return null;
+        }
+
+        if (array_filter($place['words'], static fn (string $w): bool => self::planNames($text, $w)) === []) {
+            return 'Not kept: it does not say where this is offered (' . implode(', ', $place['words']) . ').';
+        }
+
+        $first = self::planWords((string) (preg_split('/(?<=[.!?])\s/u', self::planPlain($text))[0] ?? ''));
+        $page = array_column((array) ($this->planSite[$planId]['items'] ?? []), 'words', 'ref')[$ref] ?? '';
+
+        return strlen($first) >= 20 && str_starts_with(self::planWords((string) $page) . ' ', $first . ' ')
+            ? 'Not kept: it opens with the page\'s first sentence again.' : null;
+    }
+
+    /** Whether words for a visitor tell what the writer read in a name: "oak in its name", "as the name suggests". */
+    private static function planTellsName(string $text): bool
+    {
+        return preg_match('/\b(?:(?:in|from|by|to) its|(?:as|like) (?:the|its)) (?:own )?(?:name|title)\b|\b(?:the|its) (?:name|title) (?:says|tells|suggests|implies|hints|promises|gives)\b/iu', mb_scrub(self::planPlain($text), 'UTF-8')) === 1;
+    }
+
+    /** Whether the text says this name as a word of its own: "Bath" is not said by "bathroom". */
+    private static function planNames(string $text, string $name): bool
+    {
+        return preg_match('/(?<![\p{L}\p{N}])' . preg_quote($name, '/') . '(?![\p{L}\p{N}])/iu', mb_scrub($text, 'UTF-8')) === 1;
+    }
+
+    /**
+     * A new link to a page of this site that was written short is given the page's whole address,
+     * when only one page of the site ends that way.
+     *
+     * @param list<string> $paths the addresses of the site's pages
+     */
+    private static function planLinks(string $old, string $new, array $paths): string
+    {
+        return (string) preg_replace_callback('~(\bhref="|"url":")(/[^"?#\s]*)(?=["?#])~', static function (array $m) use ($old, $paths): string {
+            [$all, $before, $path] = $m;
+
+            // A link the page had already, to that very address, stays as it was written.
+            if (trim($path, '/') === '' || preg_match('~"' . preg_quote($path, '~') . '["?#]~', $old) === 1 || in_array($path, $paths, true)) {
+                return $all;
+            }
+
+            $end = '/' . trim($path, '/') . '/';
+            $full = array_values(array_unique(array_filter($paths, static fn (string $p): bool => !str_contains($p, '?') && str_ends_with(rtrim($p, '/') . '/', $end))));
+
+            return count($full) === 1 ? $before . $full[0] : $all;
+        }, $new);
+    }
+
+    /** New words that may not go into a plan: asked for once more, told why; refused again, they fail. */
+    private function planRefuse(int $itemId, string $why): void
+    {
+        $waits = $this->db->execute(
+            "UPDATE plan_items SET state = 'todo', why = ? WHERE id = ? AND state = 'making' AND why NOT LIKE ?",
+            [self::oneLine(self::PLAN_AGAIN . $why, 300), $itemId, self::PLAN_AGAIN . '%']
+        );
+
+        if ($waits !== 1) {
+            $this->planFail($itemId, $why);
+        }
+    }
+
     private function planFail(int $itemId, string $why): void
     {
         $this->db->execute("UPDATE plan_items SET state = 'failed', why = ? WHERE id = ?", [self::oneLine($why, 300), $itemId]);
     }
 
     /**
-     * Where a link or button that goes nowhere may be pointed: this site's pages, as "name: path".
-     * Nothing when no thing in hand holds a link.
+     * The telephone numbers the site shows: a plan may write these. With a CMS they come from its
+     * published pages, and with none from the page files.
      *
-     * @param array<string, mixed> $site what was read of the site for this plan
-     * @param array<int, array<string, mixed>> $read the things the writer is given
+     * @return list<string> digits only
      */
-    private static function planAddresses(array $site, array $read): string
+    private function planNumbers(int $planId): array
     {
-        $links = array_filter($read, static fn (array $item): bool => in_array($item['field'], ['content', 'file'], true) && stripos((string) $item['value'], 'href') !== false);
-        $pages = [];
+        if (isset($this->planNumbers[$planId])) {
+            return $this->planNumbers[$planId];
+        }
 
-        foreach ($links === [] ? [] : (array) ($site['items'] ?? []) as $row) {
-            $url = (string) ($row['url'] ?? '');
-            $query = (string) parse_url($url, PHP_URL_QUERY);
+        $found = [];
 
-            if ($url !== '' && count($pages) < 100) {
-                $pages[] = self::oneLine((string) ($row['title'] ?? ''), 100) . ': ' . ((string) parse_url($url, PHP_URL_PATH) ?: '/') . ($query === '' ? '' : '?' . $query);
+        if ($this->adapter->id() === 'plainphp') {
+            $pages = 0;
+
+            foreach ($this->textFiles(['php', 'phtml', 'html', 'htm']) as $file) {
+                if (++$pages > 500) {
+                    break;
+                }
+
+                $found[] = Unasked::telephones((string) file_get_contents($file));
+            }
+        } else {
+            $site = $this->planSite[$planId] ??= $this->planThings() ?? [];
+
+            foreach ((array) ($site['items'] ?? []) as $row) {
+                $words = htmlspecialchars((string) ($row['words'] ?? ''), ENT_NOQUOTES);
+                $found[] = Unasked::telephones($words, array_map('strval', (array) ($row['links'] ?? [])));
             }
         }
 
-        return implode("\n", $pages);
+        return $this->planNumbers[$planId] = array_values(array_unique(array_merge([], ...$found)));
     }
 
     /**
@@ -892,7 +1389,8 @@ trait PlanTools
     {
         ['things' => $things, 'style' => $style] = $this->planKnown($planId, $read, (string) $group['how']);
         $pages = self::planAddresses($this->planSite[$planId] ?? [], $read);
-        $request = (string) $this->db->selectOne('SELECT request FROM plans WHERE id = ?', [$planId])['request'];
+        $gone = array_slice(Checks::missing($this->planSite[$planId] ?? []), 0, 20);
+        $request = (string) ($this->db->selectOne('SELECT request FROM plans WHERE id = ?', [$planId])['request'] ?? '');
         $prompt = "You write new words for a website. The owner asked: " . $request . "\nThis group of the work: " . $group['name']
             . "\nWhat to do with each thing: " . $group['how']
             . "\nAnswer with one JSON object and nothing else: each key a \"ref\" below, each value the whole new text of that field, "
@@ -905,13 +1403,20 @@ trait PlanTools
             . " A thing whose field is \"file\" is a whole file of the site: its value is not the new file but a list of edits, "
             . "[[\"exact old text\",\"new text\"]], each old text copied exactly from \"now\" and found there only once."
             . " In a file change words and plain markup only: add or change no PHP, script, template tag or [shortcode] (write an old year as a number, do not work it out in code), add no outside address, and leave out a ref that can only be done that way."
-            . ((string) ($group['off'] ?? '') === '' ? ' Never take a link or a button away.' : '')
+            . " Where a file has a \"#\" address inside a block comment (\"url\":\"#\"), and this group is there to point links, edit those addresses and nothing else in that file. A group that only changes words there changes them as usual."
+            . (self::planRemoves($group) ? '' : ' Never take a link or a button away.')
             . " A link or button that goes nowhere (\"#\" or no address, or one this group names as broken) is pointed at the page of this site that its words name; when no page fits, leave it exactly as it is."
             . ($pages === '' ? '' : "\nSome pages of this site, each with its address. A page missing from this list may well exist:\n" . $pages . "\n")
             . " A search description says to the person who searched what the page offers, for whom and where, in 70 to 155 characters, from the page's own words only and with no fact the page does not hold. Leave its ref out when the page has no words yet, such as \"coming soon\"."
             . " Put no amount of money into a title, a short description or a description for search, and add none to any other words, whatever the page says. One that stands there already stays."
-            . " Write about the thing itself, never about its name, its entry in a list or the shop's records. Where the name and the thing's own words disagree on a fact (what it is made of, its size, its colour, how many) and this group is not there to put that right, leave its ref out."
+            . " Write about the thing itself, never about its name, its entry in a list or the shop's records, and never how you know a fact or what you worked out: say it plainly, or, if you only guess it from a name, not at all. Where the name and the thing's own words disagree on a fact (what it is made of, its size, its colour, how many) and this group is not there to put that right, leave its ref out."
             . " Today is " . gmdate('j F Y', $this->clock->now()) . ". A thing that only tells of something now over (a past offer, event or date) gets no search description: leave its ref out."
+            . " Never cut or change only the date of an offer, notice or event that is over, so that it reads as current: leave it as it was, unless this group takes the whole of it off."
+            . " Never promise a page, a picture or a feature the site does not have."
+            . ($gone === [] ? '' : " These are linked from the site and do not exist: " . self::oneLine(implode(', ', $gone), 600) . '.')
+            . self::PLAN_OWN_WORDS
+            . (($this->planPlace[$planId]['words'] ?? []) === [] ? '' : ' A search description of a thing with "place" that sells or offers something names that place, and does not open with the page\'s first sentence again.')
+            . (array_intersect_key($this->planAgain, $read) === [] ? '' : ' A thing with "refused" is one whose last new words were not kept, for that reason. Write it again from "now", which is what stands there, so that the reason no longer holds: keep the links, addresses, numbers and amounts of "now" as they are and add none. Leave its ref out only when that cannot be done.')
             . ($style === '' ? '' : "\nHow this site words two good ones. Follow the tone, length and shape, and take no fact from them:\n" . rtrim($style))
             . "\n\n"
             . (string) json_encode($things, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -948,6 +1453,11 @@ trait PlanTools
      */
     private function planDraft(int $planId, array $group, array $new, string $worker = ''): void
     {
+        // A category may have been renamed since its name was kept: a new draft is made with today's.
+        if ($this->shopCategories === null && in_array('category', array_column(array_column($new, 0), 'field'), true)) {
+            $this->readCategoryNames();
+        }
+
         // Discarded while the AI was at work on top of it: made again from what is there now.
         foreach ($new as $id => [$item]) {
             if (isset($item['base']) && $this->db->selectOne("SELECT id FROM changes WHERE id = ? AND status IN ('proposed', 'applied')", [$item['base']]) === null) {
@@ -976,7 +1486,7 @@ trait PlanTools
         $stage->create();
         $this->db->execute('UPDATE changes SET stage_dir = ? WHERE id = ?', [$stage->dir(), $changeId]);
         try {
-            $new = $this->planStage($changeId, $stage, $new);
+            $new = $this->planStage($changeId, $stage, $new, self::planRemoves($group), $this->planPaths($planId), $this->planNumbers($planId));
 
             if ($new === []) {
                 $this->planDrop($changeId, $stage);
@@ -988,13 +1498,15 @@ trait PlanTools
             $this->db->execute('UPDATE changes SET title = ? WHERE id = ?', [$title, $changeId]);
             $summary = $group['name'] . ': ' . count($new) . (count($new) === 1 ? ' thing.' : ' things.');
             $refused = $this->finaliseProposal($changeId, $summary, $summary)['refused'] ?? null;
+            // What the secret scan found is never asked for again.
+            $secret = $refused !== null && $this->db->selectOne("SELECT id FROM changes WHERE id = ? AND refused_reason LIKE '%contained a secret%'", [$changeId]) !== null;
 
             if ($refused !== null) {
                 $this->db->execute('DELETE FROM change_content WHERE change_id = ?', [$changeId]);
             }
 
             // All its items are linked to it, or it is not kept: a card never shows half a draft.
-            $this->db->transaction(function () use ($planId, $group, $new, $worker, $changeId, $refused): void {
+            $this->db->transaction(function () use ($planId, $group, $new, $worker, $changeId, $refused, $secret): void {
                 // Stopped, unticked or taken over while the draft was being written.
                 if ($worker !== '' && !$this->planWanted($planId, $worker, (int) $group['id'])) {
                     throw new \DomainException('not wanted');
@@ -1002,15 +1514,15 @@ trait PlanTools
 
                 foreach ($new as $id => [$item, $text]) {
                     if ($refused !== null) {
-                        $this->planFail($id, (string) $refused);
+                        $secret ? $this->planFail($id, (string) $refused) : $this->planRefuse($id, (string) $refused);
 
                         continue;
                     }
 
                     $this->db->execute(
-                        "UPDATE plan_items SET state = 'made', change_id = ?, label = ?, line = ?, print = ? WHERE id = ?",
-                        [$changeId, $item['field'] === 'file' ? $item['title'] : self::contentLabel($item),
-                            self::oneLine($item['field'] === 'file' ? $text : strip_tags($text), 160), hash('sha256', (string) $item['value']), $id]
+                        "UPDATE plan_items SET state = 'made', why = '', change_id = ?, label = ?, line = ?, print = ? WHERE id = ?",
+                        [$changeId, $item['field'] === 'file' ? $item['title'] : ($item['label'] ?? self::contentLabel($item)),
+                            isset($item['follows']) ? self::PLAN_FOLLOWED : ($item['line'] ?? self::oneLine($item['field'] === 'file' ? $text : strip_tags($this->contentWords((string) $item['ref'], $text)), 160)), hash('sha256', (string) $item['value']), $id]
                     );
                 }
             });
@@ -1049,7 +1561,7 @@ trait PlanTools
      * @param array<int, array{0: array<string, mixed>, 1: mixed}> $new
      * @return array<int, array{0: array<string, mixed>, 1: string}> what went in, each with a line of its new words
      */
-    private function planStage(int $changeId, Stage $stage, array $new): array
+    private function planStage(int $changeId, Stage $stage, array $new, bool $mayTakeOff = false, array $pages = [], array $numbers = []): array
     {
         $files = [];
 
@@ -1064,12 +1576,18 @@ trait PlanTools
             $verdict = $stage->add($path);
             $before = $verdict->allowed ? $stage->readStaged($path) : '';
             [$after, $why, $line] = $verdict->allowed ? self::planEdit($before, $text) : [null, $verdict->reason, ''];
-            $unread = $after === null ? null : Unasked::fileProblem($path, $before, $after, $this->siteHosts());
+            $after = $after === null ? null : self::planLinks($before, $after, $pages);
+            $edited = $after !== null;
+            $unread = $after === null ? null : Unasked::fileProblem($path, $before, $after, $this->siteHosts(), $this->siteCodes($before), $pages, $numbers);
             [$after, $why] = $unread === null ? [$after, $why] : [null, $unread];
+
+            if ($after !== null && !$mayTakeOff && Unasked::takesOff($before, $after)) {
+                [$after, $why] = [null, self::PLAN_TAKES_OFF];
+            }
 
             if ($after === null) {
                 @unlink($stage->stagedPath($path));
-                $this->planFail($id, $why);
+                $edited ? $this->planRefuse($id, $why) : $this->planFail($id, $this->planAgain[$id] ?? $why);
                 unset($new[$id]);
 
                 continue;
@@ -1227,24 +1745,6 @@ trait PlanTools
         return (preg_match('#^index\.(php|html?)$#iD', $path) === 1 ? 'Home page' : $kind) . ' (' . $path . ')';
     }
 
-    /** @return array<string, string> "product/12" => its title, where the site can say */
-    private function planNames(): array
-    {
-        $bridge = $this->contentBridge();
-
-        if ($bridge === null || !method_exists($bridge, 'things')) {
-            return [];
-        }
-
-        try {
-            $things = $bridge->things();
-        } catch (\RuntimeException) {
-            return [];
-        }
-
-        return array_column($things['items'], 'title', 'ref') + array_column($things['pictures'], 'name', 'ref');
-    }
-
     /** @param array<string, string> $names */
     private function planLabel(string $ref, array $names = []): string
     {
@@ -1252,7 +1752,7 @@ trait PlanTools
             [$type, $id, $field] = explode('/', $ref);
 
             return isset($names[$type . '/' . $id])
-                ? self::contentLabel(['type' => $type, 'title' => $names[$type . '/' . $id], 'field' => $field])
+                ? self::contentLabel(['type' => $type, 'title' => $names[$type . '/' . $id], 'field' => $field === 'status' ? 'content' : $field])
                 : $ref;
         }
 
@@ -1366,14 +1866,15 @@ trait PlanTools
      *                                      draft is started after so long), after (next of the call before,
      *                                      so that a held draft is not tried again)
      * @return array<string, mixed> published (change ids), held (change id and why), more (drafts not
-     *                              tried yet), next (the last one tried), plan
+     *                              tried yet), left (the things in them), next (the last one tried), plan
      */
     private function planPublish(array $payload): array
     {
         $planId = (int) $this->ownedPlan($payload)['id'];
         $published = [];
         $held = [];
-        $more = 0;
+        // The drafts of this press not tried yet. One made after it is not among them.
+        $rest = [];
         // Only what the card showed: a draft made or changed since stays a draft.
         $shown = $payload['print'] ?? null;
 
@@ -1409,7 +1910,7 @@ trait PlanTools
             }
 
             if ($tried >= $most || ($tried > 0 && hrtime(true) >= $until)) {
-                $more++;
+                $rest[] = $changeId;
 
                 continue;
             }
@@ -1420,7 +1921,7 @@ trait PlanTools
             // A press from before an Undo, in this window or another, puts nothing more live.
             if ((string) strrchr((string) $shown[$changeId], '~') !== $mark) {
                 $held[] = ['change_id' => $changeId, 'why' => 'Undo was pressed after this Publish, so no more was published. Press Publish again if you still want it.'];
-                $more = 0;
+                $rest = [];
 
                 break;
             }
@@ -1463,9 +1964,15 @@ trait PlanTools
                     $yes = [...(is_array($yes) ? $yes : []), AskFirst::PREFIX . 'many'];
                 }
 
+                // The yes to taking posts off answers for a draft that does nothing else, never for another address.
+                if (($payload['off'] ?? false) === true && $this->planOnlyTakesOff($changeId)) {
+                    $yes = [...(is_array($yes) ? $yes : []), AskFirst::PREFIX . 'address'];
+                }
+
                 // None of it saved is still an answer: what was changed by hand is said of those too.
                 if ($this->planApprove($changeId, $files['same'], $yes, $print, $payload)) {
                     $published[] = $changeId;
+                    $this->planWeighed($changeId);
                 }
 
                 foreach ($files['changed'] as $ref) {
@@ -1479,7 +1986,58 @@ trait PlanTools
             }
         }
 
-        return ['published' => $published, 'held' => $held, 'more' => $more, 'next' => $next, 'plan' => $this->planOf($planId)];
+        $left = $rest === [] ? 0 : (int) ($this->db->selectOne(
+            "SELECT COUNT(*) AS n FROM plan_items WHERE state = 'made' AND change_id IN (" . implode(',', $rest) . ')'
+        )['n'] ?? 0);
+
+        return ['published' => $published, 'held' => $held, 'more' => count($rest), 'left' => $left, 'next' => $next, 'plan' => $this->planOf($planId)];
+    }
+
+    /** @param array<string, mixed> $item a picture's weight as it was read */
+    private static function weightLine(array $item): string
+    {
+        $printed = (int) ($item['printed'] ?? 0);
+
+        return $item['title'] . ': ' . self::weightOf((int) ($item['bytes'] ?? 0)) . ' now.'
+            . ($printed === 0 ? '' : ' ' . $printed . ($printed === 1 ? ' page prints' : ' pages print') . ' the full file by its own address and will still send it.');
+    }
+
+    private static function weightOf(int $bytes): string
+    {
+        return $bytes >= 1048576 ? number_format($bytes / 1048576, 1) . ' MB' : number_format(max(1, (int) round($bytes / 1024))) . ' KB';
+    }
+
+    /** After Publish, each picture's line says what its full file weighs, as the website now reads it. */
+    private function planWeighed(int $changeId): void
+    {
+        foreach ($this->db->select("SELECT id, ref, line FROM plan_items WHERE change_id = ? AND state <> 'failed' AND ref LIKE '%/weight'", [$changeId]) as $row) {
+            try {
+                $now = $this->contentBridge()?->read((string) $row['ref']);
+            } catch (\RuntimeException) {
+                // It is published all the same; the line keeps what was weighed before.
+                continue;
+            }
+
+            if (($now['value'] ?? '') === 'lighter') {
+                $this->db->execute('UPDATE plan_items SET line = ? WHERE id = ?', [
+                    preg_replace('/ now\./', ' as uploaded, ' . self::weightOf((int) ($now['bytes'] ?? 0)) . ' made lighter.', (string) $row['line'], 1),
+                    (int) $row['id'],
+                ]);
+            }
+        }
+    }
+
+    private function planOnlyTakesOff(int $changeId): bool
+    {
+        $rows = $this->contentRowsOf($changeId);
+
+        foreach ($rows as $row) {
+            if (!str_ends_with((string) $row['ref'], '/status') || (string) $row['made'] !== '' || (string) $row['after_value'] !== 'draft') {
+                return false;
+            }
+        }
+
+        return $rows !== [] && array_filter($this->fileRowsOf($changeId), static fn (array $r): bool => !self::isContentPath((string) $r['path'])) === [];
     }
 
     /**
@@ -1495,6 +2053,8 @@ trait PlanTools
 
         $why = 'It was changed in chat after the plan made it, so it was not published here. Open the draft, read it there, then press Publish.';
         $given = array_column($this->db->select('SELECT ref FROM plan_items WHERE change_id = ?', [$changeId]), 'ref');
+        // Whether the plan's group for this draft is one that takes something off.
+        $mayTakeOff = $this->db->selectOne("SELECT g.id FROM plan_items i JOIN plan_groups g ON g.id = i.group_id WHERE i.change_id = ? AND g.off LIKE ?", [$changeId, \Webgentic\Local\Plan\PlanReply::REMOVES . '%']) !== null;
 
         foreach ($this->contentRowsOf($changeId) as $row) {
             $field = substr((string) strrchr((string) $row['ref'], '/'), 1);
@@ -1502,7 +2062,8 @@ trait PlanTools
             // A new page, a category and anything the plan did not name are read in the draft itself.
             if (
                 (string) $row['made'] !== '' || $field === 'category' || !in_array((string) $row['ref'], $given, true)
-                || Unasked::problem($field, (string) $row['before_value'], (string) $row['after_value'], $this->siteHosts()) !== null
+                || Unasked::problem($field, (string) $row['before_value'], (string) $row['after_value'], $this->siteHosts(), $this->siteCodes((string) $row['before_value'], (string) $row['url'])) !== null
+                || (!$mayTakeOff && Unasked::takesOff((string) $row['before_value'], (string) $row['after_value']))
             ) {
                 return $why;
             }
@@ -1518,9 +2079,16 @@ trait PlanTools
             }
 
             // A removal has no new words to compare, so a person reads that one in the draft.
+            if ((string) $row['operation'] === FileDiff::DELETE) {
+                return $why;
+            }
+
+            $after = $stage->readStaged($path);
+
             if (
-                (string) $row['operation'] === FileDiff::DELETE || !in_array('file/' . $path, $given, true)
-                || Unasked::fileProblem($path, (string) $stage->readLive($path), $stage->readStaged($path), $this->siteHosts()) !== null
+                !in_array('file/' . $path, $given, true)
+                || Unasked::fileProblem($path, (string) $stage->readLive($path), $after, $this->siteHosts(), $this->siteCodes((string) $stage->readLive($path))) !== null
+                || (!$mayTakeOff && Unasked::takesOff((string) $stage->readLive($path), $after))
             ) {
                 return $why;
             }
@@ -1550,6 +2118,7 @@ trait PlanTools
             $this->planRefused = null;
 
             try {
+                $this->together = true;
                 $this->changeApprove(['change_id' => $changeId, 'files' => $paths, 'yes' => $yes,
                     'print' => $print]
                     + array_diff_key($payload, ['yes' => 1, 'print' => 1, 'files' => 1]));
@@ -1567,6 +2136,8 @@ trait PlanTools
                     [self::oneLine($why, 300), $changeId, $changeId, $path]
                 );
                 $paths = array_values(array_diff($paths, [$path]));
+            } finally {
+                $this->together = false;
             }
         }
 
@@ -1751,11 +2322,14 @@ trait PlanTools
             $next = $changeId;
 
             try {
+                $this->together = true;
                 $this->changeRevert(['change_id' => $changeId] + $payload);
                 $undone[] = $changeId;
             } catch (UserFacingException | \Webgentic\Local\Change\ConflictException $e) {
                 $above = $this->planLiveAbove($changeId);
                 $held[] = ['change_id' => $changeId, 'why' => $above === '' ? $e->getMessage() : 'Undo “' . $above . '” first: it was made on top of this part.'];
+            } finally {
+                $this->together = false;
             }
         }
 

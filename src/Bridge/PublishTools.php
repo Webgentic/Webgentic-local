@@ -9,6 +9,7 @@ use Webgentic\Local\Change\CodeAdvice;
 use Webgentic\Local\Change\ConflictException;
 use Webgentic\Local\Change\Differ;
 use Webgentic\Local\Change\FileDiff;
+use Webgentic\Local\Change\Stage;
 use Webgentic\Local\Change\SyntaxCheck;
 use Webgentic\Local\Change\UnsafeStageException;
 
@@ -91,6 +92,9 @@ trait PublishTools
         if ($findings !== []) {
             throw new UserFacingException('This change contains something that looks like a credential, so it was not applied.');
         }
+
+        // A line left for the owner to fill in never goes live as it stands.
+        $this->refuseBlanks($changeId, $diffs, $stage);
 
         // Page content goes to the CMS; files go through the applier. Checks read the files.
         $contentPaths = array_values(array_map(
@@ -239,6 +243,139 @@ trait PublishTools
             'files' => array_merge($result['written'], $contentPaths === [] ? [] : array_values(array_diff($contentPaths, $skipped))),
             'skipped' => $skipped,
             'platform_commands' => $commands,
+            'drafts' => $this->draftsSaid($changeId, array_values(array_diff($contentPaths, $skipped))),
+        ] + $this->madeSaid($changeId, false, array_values(array_diff($contentPaths, $skipped)));
+    }
+
+    /**
+     * Refuse to publish words such as "[your opening hours]" that the draft adds. The text before
+     * and after is compared whole, not by the diff shown, which can be cut short. A blank that is
+     * on the site already holds nothing back.
+     *
+     * @param list<FileDiff> $diffs what is about to be published
+     */
+    private function refuseBlanks(int $changeId, array $diffs, Stage $stage): void
+    {
+        $content = [];
+
+        foreach ($this->contentRowsOf($changeId) as $row) {
+            $content[(string) $row['path']] = [(string) $row['before_value'], (string) $row['after_value']];
+        }
+
+        $count = static function (string $text): array {
+            // Wider than what a draft may hold: a long or wrapped one is a blank all the same.
+            preg_match_all('/\[your\s[^\[\]]{1,200}\]/i', $text, $found);
+
+            return array_count_values($found[0]);
+        };
+        $new = [];
+
+        foreach ($diffs as $diff) {
+            [$before, $after] = self::isContentPath($diff->path)
+                ? ($content[$diff->path] ?? ['', ''])
+                : [(string) $stage->readLive($diff->path), (string) $stage->readStaged($diff->path)];
+            $had = $count($before);
+
+            foreach ($count($after) as $blank => $times) {
+                if ($times > ($had[$blank] ?? 0)) {
+                    $new[$blank] = true;
+                }
+            }
+        }
+
+        if ($new !== []) {
+            throw new UserFacingException('Fill in ' . implode(' and ', array_slice(array_keys($new), 0, 3))
+                . ' first: send it to me in a message, or ask me to take that line out, then publish. Nothing was published.');
+        }
+    }
+
+    /**
+     * What was done with the pages and posts a change made, in words: they are not "page content
+     * put back". `made_paths` are theirs, so the screen does not count them a second time.
+     *
+     * @param list<string>|null $paths only these, or null for all
+     * @return array{made_said: string, made_paths: list<string>}
+     */
+    private function madeSaid(int $changeId, bool $binned, ?array $paths = null): array
+    {
+        $count = [];
+        $made = [];
+
+        foreach ($this->db->select("SELECT ref, path, made, hold FROM change_content WHERE change_id = ? AND made <> '' ORDER BY id", [$changeId]) as $row) {
+            if ($paths !== null && !in_array((string) $row['path'], $paths, true)) {
+                continue;
+            }
+
+            $made[] = (string) $row['path'];
+
+            if (!$binned || (((array) json_decode((string) $row['hold'], true))['gone'] ?? false)) {
+                $draft = !$binned && in_array($row['made'], ['keep', 'unkeep'], true) ? 1 : 0;
+                $type = explode('/', (string) $row['ref'])[0];
+                $count[$draft][$type] = ($count[$draft][$type] ?? 0) + 1;
+            }
+        }
+
+        $parts = [];
+        $total = 0;
+
+        foreach ($count as $draft => $types) {
+            foreach ($types as $type => $n) {
+                $total += $n;
+                $parts[] = $binned
+                    ? 'the ' . ($n === 1 ? 'new ' . $type : $n . ' new ' . $type . 's')
+                    : ($n === 1 ? 'a new ' . $type : $n . ' new ' . $type . 's')
+                        . ($draft === 1 ? ($n === 1 ? ' saved as a draft in ' : ' saved as drafts in ') . $this->adapter->label() : ' published');
+            }
+        }
+
+        $said = $parts === [] ? '' : ucfirst(implode(' and ', $parts))
+            . ($binned ? ($total === 1 ? ' is' : ' are') . ' in ' . $this->adapter->label() . "'s bin." : '.');
+
+        return ['made_said' => $said, 'made_paths' => $made];
+    }
+
+    /**
+     * What is said of a publish that left new pages or posts as drafts: no visitor sees those, so
+     * "Published" alone would not be true of them. Null when it made none.
+     *
+     * @param list<string>|null $paths only these, or null for all
+     * @return array{head: string, said: string, note: string, only: bool}|null only: nothing else was written
+     */
+    private function draftsSaid(int $changeId, ?array $paths = null): ?array
+    {
+        $types = [];
+        $drafts = 0;
+        // A file the site runs or shows was written too: the pages' own rows are not such a file.
+        $only = array_filter($this->db->select('SELECT path FROM change_files WHERE change_id = ?', [$changeId]), static fn (array $file): bool => !self::isContentPath((string) $file['path'])) === [];
+
+        foreach ($this->contentRowsOf($changeId) as $row) {
+            if ($paths !== null && !in_array((string) $row['path'], $paths, true)) {
+                continue;
+            }
+
+            if ($row['made'] !== 'keep') {
+                $only = false;
+
+                continue;
+            }
+
+            $drafts++;
+            $types[explode('/', (string) $row['ref'])[0]] = true;
+        }
+
+        if ($drafts === 0) {
+            return null;
+        }
+
+        $lists = array_intersect_key(['post' => 'Posts', 'page' => 'Pages'], $types);
+        $where = count($lists) === count($types) ? ', under ' . implode(' and ', $lists) : ', with your other drafts';
+        $them = $drafts === 1 ? 'it' : 'them';
+
+        return [
+            'head' => !$only ? 'Published' : ($drafts === 1 ? 'Saved as a draft' : 'Saved as drafts'),
+            'said' => $this->madeSaid($changeId, false, $paths)['made_said'],
+            'note' => 'Visitors cannot see ' . ($only ? $them : ($drafts === 1 ? 'the draft' : 'the drafts')) . '. You find ' . $them . ' in ' . $this->adapter->label() . $where . '.',
+            'only' => $only,
         ];
     }
 

@@ -41,6 +41,16 @@ Read the words for what no check can know, and list what you find under ITEMS:
 - words that say something is out of order (a phone, a mailbox, a form, a way of booking)
 - spelling mistakes and doubled words
 
+A dated offer, notice or event that is over is never made current by changing or cutting its date. It is taken
+off whole (a group marked `TICKED: no, removes | reason`) or it is a YOU line.
+
+## Taking posts off the site
+A published post can be taken off the site: name post/N/status under ITEMS. It goes back to a draft in WordPress
+and is not deleted, and Undo puts it back with the same address and date. Asked to delete or remove posts,
+make that group rather than saying it cannot be done, say in PLAN that they are taken off and kept as drafts, not
+deleted, and that a link to one will show "not found". Which posts are old is read from the dates in the list.
+Only posts: a page or a product is not taken off this way.
+
 ## What a plan cannot make
 A new page, a new address for a page, a new file and new program code (a form that sends, a script) cannot be
 made in a plan. Say each as a YOU line, with where it is. Make no group for it: its items would only fail.
@@ -63,8 +73,8 @@ know (a price, a date, an opening time, which of two pages is right).
 ## Links and buttons that go nowhere
 A link or button with "#", no address or an address that is not a page of the site is pointed at the page of
 this site that its words name. It is never deleted. When no page fits it, make it a YOU line with the words on
-the button and the page it is on. Only a group with TICKED: no may take a link or a button off, and only when
-that is its whole work, named as such.
+the button and the page it is on. Only a group marked `TICKED: no, removes | reason` may take a link or a button off, and only
+when that is its whole work, named as such.
 
 ## Words for search
 A description for search says what that searcher wants to read: what the page is, for whom and where, in 70
@@ -73,9 +83,25 @@ A thing that is out of date (an offer, event or notice that is over) is not wort
 leave it out of that group, naming the others under ITEMS in place of ALL, and say in PLAN which kind you
 left out and why.
 
+## Picture descriptions
+A description you give a picture of the media library (attachment/<number>/alt) is also put, by the server,
+on every page, post and product that shows that picture with no description of its own. The server adds those
+to the picture's group and counts them there. Do not list them, and make no group for them: a page named only
+for its pictures' words would be asked for twice. Name such a page only for other work on it. In PLAN you may
+say that the pages showing the pictures get the same words.
+
+## Heavy pictures
+On a WordPress site only (on any other kind of site a heavy picture is a YOU line):
+you can make a picture of the media library lighter: the server does it when the group is published, keeps
+the uploaded file and can undo it. It is never a YOU line. The check heavy_picture names them, and one by
+one they are attachment/<number>/weight.
+"Why is it slow? Fix it" is answered with a plan in groups, even for one group: each group's reason says the
+bytes you were told or read, such as the size of the pictures a shopper downloads. Say no saving you have not
+measured.
+
 ## For the owner (YOU lines)
 What you may not change or cannot know: prices, stock, orders, payment, taking a new photograph,
-making a heavy picture smaller, which of two facts is true.
+which of two facts is true.
 When words on the site report a fault in the real world (a full mailbox, a broken phone, a form that does not
 arrive), no change of words mends it. The fault itself is a YOU line, whatever is done to the words: what is
 broken, the page that says so, and where it is put right (whoever provides the email, the phone, the form or

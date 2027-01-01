@@ -18,7 +18,8 @@ return static function (Harness $h): void {
     $good = ['delivered' => 'yes', 'looks' => 'ok', 'safe' => 'ok', 'line' => 'The heading is now teal.', 'seen' => ['The heading is teal in both pictures.'], 'security' => 'Only a colour changed.', 'points' => []];
 
     $bed = static function (Harness $h, array|string $says, array $facts = []): array {
-        $f = F::make($h, ['site_url' => SeoSite::HOME, 'preview_root' => $h->tempDir('wgl-preview')]);
+        $f = F::make($h, ($facts['config'] ?? []) + ['site_url' => SeoSite::HOME, 'preview_root' => $h->tempDir('wgl-preview')]);
+        unset($facts['config']);
         $f['handler']->useSeoTransport((new SeoSite())->transport());
         $f['handler']->useContentTransport(static fn (): array => ['status' => 404, 'body' => '']);
         $seen = new ArrayObject(['launched' => [], 'prompts' => [], 'jobs' => []]);
@@ -276,6 +277,84 @@ return static function (Harness $h): void {
         $h->assertContains('its beginning only', $f['seen']['prompts'][0]);
     });
 
+    $h->run('PROOF: with no browser, added code is looked for in the pages a visitor gets, and what was not looked at is said calmly', function (Harness $h) use ($bed, $good, $draft, $show): void {
+        $code = '<script async src="https://stats.example.test/tag.js" data-site="WG-1"></script>';
+        $f = $bed($h, ['delivered' => 'unsure'] + $good, ['config' => ['cms_shared_secret' => str_repeat('c', 64)]]);
+        (new ReflectionProperty($f['handler'], 'improveBrowser'))->setValue($f['handler'], static fn (array $job, string $folder, \Closure $onEvent): array => ['pages' => [], 'error' => 'The browser is not installed.']);
+        $site = new SeoSite();
+        $f['handler']->useSeoTransport($site->transport());
+        // Code only added: nothing taken away and nothing about looks.
+        $footer = 'wp-content/themes/demo/footer.php';
+        $change = $draft($f, [$footer => $code . "\n"]);
+        $f['handler']->runProof($show($f, $change)['draft']['id']);
+        $result = $show($f, $change)['draft']['result'];
+        $h->assertSame('No picture of the page was taken, so how it looks was not looked at.', $result['why']);
+        $h->assertFalse($result['code'], 'A draft is on no page yet.');
+        $h->assertNotContains('not installed', $f['seen']['prompts'][0], 'Nor is the reader given it to repeat.');
+        $f['verb']('change.approve', $f['owner']['auth'] + ['change_id' => $change]);
+
+        // The website answers with the code in every page.
+        foreach ($site->pages as $path => $page) {
+            $site->pages[$path] = is_string($page) ? $page . $code : [$page[0], $page[1] . $code, $page[2]];
+        }
+
+        $f['handler']->runProof($show($f, $change)['live']['id']);
+        $result = $show($f, $change)['live']['result'];
+        $h->assertSame(['yes', 'unsure'], [$result['delivered'], $result['looks']]);
+        $h->assertTrue(preg_match('/^The added code was found on all ([2-9]|[1-9][0-9]) pages read\.$/', $result['line']) === 1, $result['line']);
+        $h->assertSame([true, true, true], [$result['code'], $result['everywhere'], $result['unseen']]);
+        $h->assertContains($result['line'], $f['seen']['prompts'][count($f['seen']['prompts']) - 1], 'The reader is told what was read.');
+
+        // A site with more pages than are read: the rest were not tried, so none of them "could not be read".
+        $items = [];
+
+        for ($n = 1; $n <= 80; $n++) {
+            $items[] = ['id' => $n, 'type' => 'page', 'title' => 'P', 'url' => SeoSite::HOME . '/p' . $n . '/'];
+            $site->pages['/p' . $n . '/'] = '<h1>P</h1>' . $code;
+        }
+
+        $f['handler']->useContentTransport(static fn (): array => ['status' => 200, 'body' => (string) json_encode(['ok' => true, 'items' => $items, 'pictures' => [], 'total' => 80, 'images' => 0])]);
+        $f['verb']('proof.start', $f['owner']['auth'] + ['change_id' => $change]);
+        $f['handler']->runProof($show($f, $change)['live']['id']);
+        $line = $show($f, $change)['live']['result']['line'];
+        $h->assertTrue(preg_match('/^The added code was found on all 60 pages read\\. [0-9]+ more pages were not looked at\\.$/', $line) === 1, $line);
+        $f['handler']->useContentTransport(static fn (): array => ['status' => 404, 'body' => '']);
+
+        // A page that answers without it is not counted.
+        $site->pages['/'] = '<h1>Home</h1><a href="/boilers/">Boilers</a>';
+        $f['verb']('proof.start', $f['owner']['auth'] + ['change_id' => $change]);
+        $f['handler']->runProof($show($f, $change)['live']['id']);
+        $result = $show($f, $change)['live']['result'];
+        $h->assertFalse($result['everywhere']);
+        $h->assertTrue($result['delivered'] !== 'yes', 'The page the change is about does not have it.');
+
+        // No page can be read at all: that is said, not passed over.
+        $site->pages = [];
+        $f['verb']('proof.start', $f['owner']['auth'] + ['change_id' => $change]);
+        $f['handler']->runProof($show($f, $change)['live']['id']);
+        $result = $show($f, $change)['live']['result'];
+        $h->assertSame('The added code could not be checked: no page could be read.', $result['line']);
+        $h->assertFalse($result['everywhere']);
+    });
+
+    $h->run('PROOF: finding added code does not vouch for the rest of a change that also alters looks', function (Harness $h) use ($bed, $good, $draft, $show): void {
+        $code = '<script async src="https://stats.example.test/tag.js" data-site="WG-1"></script>';
+        $f = $bed($h, ['delivered' => 'unsure'] + $good);
+        $site = new SeoSite();
+        $f['handler']->useSeoTransport($site->transport());
+        $change = $draft($f, [F::CSS => "h1 { color: teal; }\n", 'wp-content/themes/demo/footer.php' => $code . "\n"]);
+        $f['verb']('change.approve', $f['owner']['auth'] + ['change_id' => $change]);
+
+        foreach ($site->pages as $path => $page) {
+            $site->pages[$path] = is_string($page) ? $page . $code : [$page[0], $page[1] . $code, $page[2]];
+        }
+
+        $f['handler']->runProof($show($f, $change)['live']['id']);
+        $result = $show($f, $change)['live']['result'];
+        $h->assertTrue($result['everywhere']);
+        $h->assertSame('unsure', $result['delivered']);
+    });
+
     $h->run('PROOF: a browser that fails is not a website that is down', function (Harness $h) use ($bed, $good, $draft, $show): void {
         $f = $bed($h, $good);
         $error = 'Chrome did not start.';
@@ -289,7 +368,7 @@ return static function (Harness $h): void {
         $f['verb']('change.approve', $f['owner']['auth'] + ['change_id' => $change]);
         $f['handler']->runProof($show($f, $change)['live']['id']);
         $result = $show($f, $change)['live']['result'];
-        $h->assertSame(['unsure', 'Chrome did not start.'], [$result['verdict'], $result['why']]);
+        $h->assertSame(['unsure', 'No picture of the page was taken, so how it looks was not looked at.'], [$result['verdict'], $result['why']], 'The server\'s own error is for its log.');
 
         $error = 'page.goto: net::ERR_CONNECTION_REFUSED';
         $f['verb']('proof.start', $f['owner']['auth'] + ['change_id' => $change]);

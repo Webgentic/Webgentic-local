@@ -46,7 +46,7 @@ trait ContentTools
 
     public static function isContentPath(string $path): bool
     {
-        return preg_match('#^[a-z0-9]{1,20}:[a-z_]{1,30}/[0-9]{1,19}/(content|title|status|search_title|search_description|category|picture|excerpt|alt)$#D', $path) === 1;
+        return preg_match('#^[a-z0-9]{1,20}:[a-z_]{1,30}/[0-9]{1,19}/(content|title|status|search_title|search_description|category|picture|excerpt|alt|weight|name)$#D', $path) === 1;
     }
 
     /** @param array<string, mixed> $item */
@@ -55,13 +55,14 @@ trait ContentTools
         $kinds = [
             'page' => 'page', 'post' => 'post', 'wp_block' => 'reusable block', 'wp_template' => 'template',
             'wp_template_part' => 'template part', 'wp_navigation' => 'menu', 'product' => 'product', 'attachment' => 'picture',
+            'product_cat' => 'product category', 'category' => 'category',
         ];
         $kind = $kinds[(string) ($item['type'] ?? '')] ?? (string) ($item['type'] ?? 'item');
         $title = trim((string) ($item['title'] ?? ''));
 
         return ($title !== '' ? '“' . self::shortText($title, 40) . '”' : 'Untitled') . ' ' . $kind
             . (['title' => $kind === 'product' ? ' name' : ' title', 'status' => ', new', 'search_title' => '’s search title', 'search_description' => '’s search description',
-                'category' => ' category', 'picture' => ' picture', 'excerpt' => '’s short description', 'alt' => '’s description'][(string) ($item['field'] ?? '')] ?? '');
+                'category' => ' category', 'picture' => ' picture', 'excerpt' => '’s short description', 'alt' => '’s description', 'weight' => '’s file size', 'name' => '’s name'][(string) ($item['field'] ?? '')] ?? '');
     }
 
     /**
@@ -75,7 +76,25 @@ trait ContentTools
         $differ = new Differ();
 
         foreach ($this->db->select('SELECT path, before_value, after_value FROM change_content WHERE change_id = ? AND before_sha <> after_sha ORDER BY path', [$changeId]) as $row) {
-            $diffs[] = $differ->describeValue((string) $row['path'], (string) $row['before_value'], (string) $row['after_value']);
+            $path = (string) $row['path'];
+            $before = (string) $row['before_value'];
+            $after = (string) $row['after_value'];
+            $diff = $differ->describeValue($path, ...$this->wordsPair($path, $before, $after));
+            // Names are for reading. The print a yes carries is of what is stored and written.
+            $diffs[] = new FileDiff(
+                $path,
+                $diff->operation,
+                hash('sha256', $before),
+                hash('sha256', $after),
+                $diff->linesAdded,
+                $diff->linesRemoved,
+                $diff->unified,
+                $diff->isBinary,
+                $diff->truncated,
+                $diff->containsNul,
+                $diff->addedText,
+                $diff->removedText
+            );
         }
 
         return $diffs;
@@ -133,36 +152,58 @@ trait ContentTools
         }
 
         $placed = $this->putPictures($bridge, $changeId, $rows);
+        /** @var list<array<string, mixed>> $written */
         $written = [];
+        /** @var bool $keepPictures A new page that is on the site, or may yet be, keeps its pictures where it looks for them. */
+        $keepPictures = false;
+        /** @var array<string, mixed>|null $failed */
+        $failed = null;
 
         try {
-            foreach ($rows as $row) {
-                $this->putContent($bridge, $row, true);
-                $written[] = $row;
-            }
+            $this->putContents($bridge, $rows, true, $written, $failed, $keepPictures);
         } catch (\RuntimeException $e) {
-            foreach (array_reverse($written) as $row) {
+            foreach (array_reverse($written) as $done) {
                 try {
-                    $this->putContent($bridge, $row, false);
+                    $this->putContent($bridge, $done, false);
                 } catch (\RuntimeException $undo) {
+                    $keepPictures = $keepPictures || $done['made'] === 'publish';
                     $this->logger->error('Page content could not be put back after a failed publish', [
-                        'change' => $changeId, 'ref' => (string) $row['ref'], 'error' => $undo->getMessage(),
+                        'change' => $changeId, 'ref' => (string) $done['ref'], 'error' => $undo->getMessage(),
                     ]);
                 }
             }
 
-            $this->hidePictures($bridge, $placed);
+            // A save of a new page that answered late may have put it live: it is taken off again.
+            $late = '';
+
+            if ($failed !== null && $failed['made'] === 'publish' && ContentBridge::unanswered($e)) {
+                try {
+                    // Nothing to take off: the save may still be on its way.
+                    $keepPictures = !$this->putContent($bridge, $failed, false) || $keepPictures;
+                    $late = ' The website was slow to answer: look at it, and if ' . self::theLabel((string) $failed['label'])
+                        . ' shows there later, press Publish again.';
+                } catch (\RuntimeException $off) {
+                    // The page may be live: a visitor must not find its pictures gone.
+                    throw new UserFacingException($e->getMessage() . ' ' . ucfirst(self::theLabel((string) $failed['label']))
+                        . ' may be live on your site all the same: look there before you press Publish again.', UserFacingException::PART_WAY);
+                }
+            }
+
+            if (!$keepPictures) {
+                $this->hidePictures($bridge, $placed);
+            }
+
             // One thing the website would not take, which a plan can leave out of its draft.
             $this->planRefused = $e->getCode() === ContentBridge::ITEM && !$e instanceof ContentConflict
-                ? [(string) $rows[count($written)]['path'], $e->getMessage()] : null;
+                ? [(string) $failed['path'], $e->getMessage()] : null;
 
             if ($e instanceof ContentUnsure) {
                 throw new UserFacingException($e->getMessage(), UserFacingException::PART_WAY);
             }
 
             throw new UserFacingException($e instanceof ContentConflict
-                ? ucfirst(self::theLabel((string) $rows[count($written)]['label'])) . ' was changed on the website since this change was made, so nothing was published. Make the edit again.'
-                : $e->getMessage() . ' Nothing was published.');
+                ? ucfirst(self::theLabel((string) $failed['label'])) . ' was changed on the website since this change was made, so nothing was published. Make the edit again.'
+                : $e->getMessage() . ' Nothing was published.' . $late);
         }
 
         $this->forgetKept($placed);
@@ -176,7 +217,7 @@ trait ContentTools
             }
         }
 
-        return count($written);
+        return count($rows);
     }
 
     /**
@@ -205,13 +246,29 @@ trait ContentTools
 
         if ($checkOnly) {
             foreach ($rows as $row) {
+                // Removed by Undo: there is nothing to compare, and Publish again makes it anew. A
+                // post kept as a draft is not written by Undo, so there is nothing to overwrite.
+                if (in_array($row['made'], ['keep', 'unkeep'], true) || (((array) json_decode((string) $row['hold'], true))['gone'] ?? false)) {
+                    continue;
+                }
+
+                // A new page that is off the site already, or gone, loses nothing by Undo.
                 try {
                     $now = $bridge->read((string) $row['ref']);
                 } catch (\RuntimeException $e) {
+                    if ($row['made'] === 'publish' && str_contains($e->getMessage(), 'no such page content')) {
+                        continue;
+                    }
+
                     throw new UserFacingException('Undo cannot be checked: ' . $e->getMessage());
                 }
 
-                if ($now['sha'] !== (string) $row['after_sha']) {
+                // Nor does Publish again of one that is live already: a save that landed late.
+                // Nor does Undo of a take-off when the post is back already.
+                $there = $row['made'] === '' && str_ends_with((string) $row['ref'], '/status') ? (string) $row['before_value']
+                    : (['publish' => 'draft', 'draft' => 'publish'][(string) $row['made']] ?? null);
+
+                if ($now['sha'] !== (string) $row['after_sha'] && $now['value'] !== $there) {
                     throw new UserFacingException(ucfirst(self::theLabel((string) $row['label'])) . ' was changed on the website after this change, and Undo would overwrite that.');
                 }
             }
@@ -219,15 +276,28 @@ trait ContentTools
             return count($rows);
         }
 
+        /** @var list<array<string, mixed>> $written */
         $written = [];
+        /** @var array<string, mixed>|null $failed */
+        $failed = null;
 
         try {
-            foreach ($rows as $row) {
-                $this->putContent($bridge, $row, false);
-                $written[] = $row;
-            }
+            $this->putContents($bridge, $rows, false, $written, $failed);
         } catch (\RuntimeException $e) {
             $left = [];
+            $late = '';
+
+            // Publish again of a new page that answered late may have put it live: off it comes.
+            // (While the row still says gone, only a draft was being made: nothing can be live.)
+            if ($failed !== null && $failed['made'] === 'draft' && ContentBridge::unanswered($e) && !(((array) json_decode((string) $failed['hold'], true))['gone'] ?? false)) {
+                try {
+                    $this->putContent($bridge, $failed, true);
+                    $late = ' The website was slow to answer: look at it, and if ' . self::theLabel((string) $failed['label'])
+                        . ' shows there later, press Publish again.';
+                } catch (\RuntimeException $off) {
+                    $left[] = self::theLabel((string) $failed['label']);
+                }
+            }
 
             foreach (array_reverse($written) as $row) {
                 try {
@@ -249,11 +319,74 @@ trait ContentTools
             }
 
             throw new UserFacingException($e instanceof ContentConflict
-                ? ucfirst(self::theLabel((string) $rows[count($written)]['label'])) . ' was changed on the website after this change, and Undo would overwrite that.'
-                : $e->getMessage(), $e instanceof ContentUnsure ? UserFacingException::PART_WAY : 0);
+                ? ucfirst(self::theLabel((string) $failed['label'])) . ' was changed on the website after this change, and Undo would overwrite that.'
+                : $e->getMessage() . $late, $e instanceof ContentUnsure ? UserFacingException::PART_WAY : 0);
         }
 
-        return count($written);
+        return count($rows);
+    }
+
+    /** True while a plan is published or undone: its drafts hold many things, saved together. */
+    private bool $together = false;
+
+    /**
+     * Write a change's pieces: for a plan, in as few loads of the website as they fit into; otherwise, and for a new
+     * page, one at a time.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $written gets each piece that was saved
+     * @param array<string, mixed>|null  $failed  gets the piece that stopped it
+     * @param bool $onSite set when Publish found a new page on the site already
+     */
+    private function putContents(ContentBridge $bridge, array $rows, bool $forward, array &$written, ?array &$failed, bool &$onSite = false): void
+    {
+        // A new page goes alone. So does a post that Undo puts back on the site: one the owner has put back already
+        // has nothing to write, and must not stop the others. A picture's copies are work enough for one request.
+        $alone = static fn (array $row): bool => ($row['made'] ?? '') !== '' || str_ends_with((string) $row['ref'], '/weight') || (!$forward && str_ends_with((string) $row['ref'], '/status'));
+
+        for ($at = 0; $at < count($rows); $at += count($run)) {
+            $run = [$rows[$at]];
+
+            while (!$alone($rows[$at]) && isset($rows[$at + count($run)]) && !$alone($rows[$at + count($run)])) {
+                $run[] = $rows[$at + count($run)];
+            }
+
+            $answer = !$this->together || count($run) < 2 ? null : $bridge->writeMany(array_map(static fn (array $row): array => [
+                'ref' => (string) $row['ref'],
+                'expect' => (string) $row[$forward ? 'before_sha' : 'after_sha'],
+                'value' => (string) $row[$forward ? 'after_value' : 'before_value'],
+            ], $run));
+
+            if ($answer === null) {
+                foreach ($run as $row) {
+                    try {
+                        // What was off already is not put on again if this stops further on.
+                        if ($this->putContent($bridge, $row, $forward)) {
+                            $written[] = $row;
+                        } elseif ($forward && $row['made'] === 'publish') {
+                            $onSite = true;
+                        }
+                    } catch (\RuntimeException $e) {
+                        // As putContent() left it: a page it made again is no longer marked as gone.
+                        $failed = $row;
+
+                        throw $e;
+                    }
+                }
+
+                continue;
+            }
+
+            foreach ($answer['saved'] as $place) {
+                $written[] = $run[$place];
+            }
+
+            if ($answer['failed'] !== null) {
+                $failed = $run[$answer['failed'][0]];
+
+                throw $answer['failed'][1];
+            }
+        }
     }
 
     /** "the “Home” page", for a sentence. */
@@ -309,7 +442,7 @@ trait ContentTools
             'after_value' => $row['before_value'],
             'before_sha' => $row['after_sha'],
             'after_sha' => $row['before_sha'],
-            'made' => ['publish' => 'draft', 'draft' => 'publish'][(string) $row['made']] ?? '',
+            'made' => ['publish' => 'draft', 'draft' => 'publish', 'keep' => 'unkeep', 'unkeep' => 'keep'][(string) $row['made']] ?? '',
         ] + $row, $this->db->select($select, [(int) $undone['id']]));
     }
 }

@@ -283,6 +283,14 @@ return static function (Harness $h): void {
         $h->assertNotContains('attached', $none, 'No attachments, no paragraph about them.');
         $h->assertContains('The request: make it blue', $none);
 
+        // A part of a request that needs a fact nobody gave is made with the rest, as a line to fill in, never invented.
+        foreach (['plan', 'edit'] as $phase) {
+            $told = (string) preg_replace('/\s+/', ' ', $call($handler, 'wrapPrompt', [$phase, 'make it blue and add our address', $f['site'], null, $conversation]));
+            $h->assertContains('in square brackets, such as [your opening hours]', $told);
+            $h->assertContains('never invent', $told);
+            $h->assertContains('the word your', $told);
+        }
+
         $ids = [
             AttachFixture::send($f['client'], $auth, 'Hero "banner".png', AttachFixture::png(), 'image/png')['id'],
             AttachFixture::send($f['client'], $auth, 'brief.docx', $docx($h))['id'],

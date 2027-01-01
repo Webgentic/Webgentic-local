@@ -403,7 +403,7 @@ function lookBeforeStart(string $host, string $path, array $options): array
         $problems[] = 'One-command install is tested on Ubuntu and Debian only. On AlmaLinux, RHEL and Rocky, use "wgl install" and "wgl setup".';
     }
 
-    foreach (['pdo_sqlite', 'mbstring', 'posix'] as $extension) {
+    foreach (['pdo_sqlite', 'mbstring', 'posix', 'dom'] as $extension) {
         if (!extension_loaded($extension)) {
             $problems[] = 'PHP\'s ' . $extension . ' is missing (install.sh adds it).';
         }
@@ -433,7 +433,8 @@ function lookBeforeStart(string $host, string $path, array $options): array
     if ($claude !== null && !$trusted) {
         $problems[] = $claude . ' can be changed by a user other than root. Install Claude Code for the whole server, not in one user\'s folder.';
     } elseif ($claude === null) {
-        $problems[] = 'Claude Code is not on this server. Install it first: https://code.claude.com/docs/en/setup';
+        $problems[] = 'Claude Code is not installed for the whole server. Its usual installer puts it in one person\'s folder, '
+            . 'where the service cannot use it. Install it with apt or dnf: https://code.claude.com/docs/en/setup#install-with-linux-package-managers';
     } elseif ($version !== null && !$version['ok']) {
         $problems[] = 'Found ' . $claude . ' but "claude --version" ' . $version['detail'] . '.';
     }

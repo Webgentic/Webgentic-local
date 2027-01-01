@@ -38,7 +38,12 @@ final class PageMarkup
         'paragraph', 'heading', 'list', 'list-item', 'image', 'gallery', 'media-text', 'cover', 'columns', 'column',
         'group', 'buttons', 'button', 'quote', 'pullquote', 'table', 'separator', 'spacer', 'details', 'embed', 'video',
         'audio', 'file', 'verse', 'preformatted', 'code', 'more', 'nextpage', 'latest-posts', 'social-links', 'social-link',
+        // A menu's entries: links, and the list WordPress makes of the site's own pages.
+        'navigation-link', 'navigation-submenu', 'home-link', 'page-list',
     ];
+
+    /** A line a draft leaves for the owner to fill in, in plain letters. Publish refuses a new one. */
+    private const BLANK = '/^\[your [A-Za-z0-9 ,-]{1,60}\]$/D';
 
     /**
      * Why this may not be written, in a sentence for a person, or null when it may.
@@ -46,8 +51,9 @@ final class PageMarkup
      * @param string       $before The page as it is ('' for a new page). What it holds already may stay.
      * @param list<string> $forms  Blocks of forms the site offered (ContentBridge::forms()). Each may be
      *                             placed once, exactly as offered, on a page that does not hold it yet.
+     * @param bool         $blanks A draft may hold lines to fill in, such as "[your address]".
      */
-    public static function problem(string $before, string $after, array $forms = []): ?string
+    public static function problem(string $before, string $after, array $forms = [], bool $blanks = false): ?string
     {
         if (preg_match('//u', $after) !== 1 || strpos($after, "\0") !== false) {
             return 'the text is not readable';
@@ -71,6 +77,11 @@ final class PageMarkup
             // Exactly as the page had it, no more often than it had it.
             if (($had[$piece] ?? 0) > 0) {
                 $had[$piece]--;
+                continue;
+            }
+
+            // It reads as a shortcode, and is only words until the owner fills it in.
+            if ($blanks && preg_match(self::BLANK, $piece) === 1) {
                 continue;
             }
 

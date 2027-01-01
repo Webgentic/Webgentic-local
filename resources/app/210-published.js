@@ -100,6 +100,15 @@
     }
     // wgl:undo-together:end
 
+    // wgl:published-line:start
+    // `drafts` is what the server says of new pages or posts that no visitor can see, or nothing.
+    function publishedLine(title, drafts) {
+        var line = (drafts ? drafts.head : 'Published') + ': ' + title.replace(/[.\s]+$/, '') + '.';
+
+        return drafts ? line + ' ' + drafts.said + ' ' + drafts.note : line;
+    }
+    // wgl:published-line:end
+
     /*
      * After a publish and the reload that shows it: one card for any kind of change (by the AI, a
      * text fix, an edit on the page, a patch), with Undo, the page it is on, and the next waiting
@@ -137,7 +146,7 @@
 
         var next = offerNext ? nextWaitingButton(saved.id) : null;
         var over = changeOfJob(saved.id) ? jobDecided() : '';
-        var line = addMessage('agent', 'Published: ' + changeTitleOf(change).replace(/[.\s]+$/, '') + '.' + (over ? ' ' + over : '')
+        var line = addMessage('agent', publishedLine(changeTitleOf(change), change.drafts) + (over ? ' ' + over : '')
             + (next ? ' ' + next.getAttribute('data-waiting-words') : ''));
         var row = el('div', 'card-actions published-card');
         var undo = button('Undo', '', function (event) {

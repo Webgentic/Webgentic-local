@@ -981,6 +981,7 @@
         var ticks = {};
         var allGroups = false;
         var busy = '';
+        var toGo = 0;
         // The group to undo once the publish call in hand has come back, or null.
         var undoAfter = null;
         var timer = null;
@@ -996,6 +997,8 @@
         foot.appendChild(under);
         foot.appendChild(said);
         foot.appendChild(held);
+        var yesBox = el('div', 'plan-yes');
+        foot.appendChild(yesBox);
         foot.appendChild(following);
         [title, head, note, foot, list, more, you].forEach(function (part) { node.appendChild(part); });
 
@@ -1087,10 +1090,30 @@
             }).catch(failed);
         }
 
-        // Publish and Undo go a few drafts to a call, until none is left to try.
-        function repeat(what, group) {
+        // Publish and Undo go a few drafts to a call, until none is left to try. Posts that a
+        // Publish would take off the site are said first, and wait for one yes.
+        function repeat(what, group, off) {
+            var takes = data.groups.reduce(function (sum, g) { return sum + (group === 0 || g.id === group ? g.takes || 0 : 0); }, 0);
+            yesBox.textContent = '';
+
+            if (what === 'publish' && takes > 0 && !off) {
+                yesBox.appendChild(el('p', 'reassure', 'This takes ' + counted(takes, 'post') + ' off your site. A link to one of them will show “not found”. Undo puts them back.'));
+                var yes = tools.button('Yes, publish', 'primary', function () { repeat(what, group, true); });
+                var answers = el('div', 'card-actions');
+                answers.appendChild(yes);
+                answers.appendChild(tools.button('Not now', '', function () {
+                    yesBox.textContent = '';
+                }));
+                yesBox.appendChild(answers);
+                yes.focus();
+
+                return;
+            }
+
             var why = {};
             var after = 0;
+            // What this press has left to publish: a draft made after it is not part of it.
+            toGo = data.groups.reduce(function (sum, g) { return sum + (group === 0 || g.id === group ? tally(g).ready : 0); }, 0);
             // What the card shows as this is pressed, and the same for every call of the press.
             var print = data.print;
             busy = what;
@@ -1109,11 +1132,13 @@
 
                 if (what === 'publish') {
                     body.sure = true;
+                    body.off = off === true;
                     body.print = print;
                 }
 
                 tools.api(road, { method: 'POST', body: body }).then(function (answer) {
                     (answer.held || []).forEach(function (one) { why[one.why] = (why[one.why] || 0) + 1; });
+                    toGo = answer.left;
                     take(answer.plan);
 
                     if (what === 'publish' && undoAfter !== null) {
@@ -1473,7 +1498,7 @@
             var tallied = sumWords(data.sum || {});
 
             if (busy === 'publish') {
-                words = publishingWords(live, ready) + (undoAfter === null ? '' : ' Undo starts after this step.');
+                words = publishingWords(live, toGo) + (undoAfter === null ? '' : ' Undo starts after this step.');
             } else if (busy === 'undo') {
                 words = 'Undoing: ' + counted(live, 'thing') + ' still live, ' + number(sum('undone')) + ' undone, ' + number(ready) + ' still drafts.';
             } else if (running) {

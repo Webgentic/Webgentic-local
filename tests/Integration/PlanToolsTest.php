@@ -26,6 +26,11 @@ return static function (Harness $h): void {
             $say = static fn (int $status, array $more = []): array => ['status' => $status, 'body' => (string) json_encode(['ok' => $status === 200] + $more)];
             $ref = (string) ($d['ref'] ?? '');
 
+            // A shop with categories says so; the others know neither question.
+            if (isset($site['categories']) && ($d['op'] === 'categories' || $d['op'] === 'things')) {
+                return $say(200, $d['op'] === 'categories' ? ['items' => $site['categories']] : ['items' => [], 'pictures' => []]);
+            }
+
             // A website that does not answer for these, though it has them.
             if (in_array($ref, $site['down'] ?? [], true)) {
                 return $say(500, ['error' => 'database is away']);
@@ -52,7 +57,7 @@ return static function (Harness $h): void {
 
             [$type, $id, $field] = explode('/', $ref);
 
-            return $say(200, ['item' => ['ref' => $ref, 'type' => $type, 'id' => (int) $id, 'field' => $field, 'title' => "Thing $id",
+            return $say(200, ['item' => ['ref' => $ref, 'type' => $type, 'id' => (int) $id, 'field' => $field, 'title' => $field === 'name' ? $site[$ref] : "Thing $id",
                 'url' => "https://site.example/?p=$id", 'builder' => '', 'value' => $site[$ref]]]);
         });
 
@@ -135,6 +140,59 @@ return static function (Harness $h): void {
         $h->assertTrue($took < 100, 'Asked for again and again while it is made: ' . round($took) . ' ms.');
     });
 
+    $h->run('PLAN: A BUTTON IS TAKEN OFF ONLY BY A GROUP THAT SAYS SO; FILLER IN BRACKETS GOES WHEN THE SITE NAMES ITS SHORTCODES', function (Harness $h) use ($setUp, $keep, $verb): void {
+        [$f, $site, $ai, $chat] = $setUp($h, 0);
+        $page = '<p>Oak. [Write something about the finish here]</p><a href="#">Ask us</a>';
+        $site['page/1/content'] = $site['page/2/content'] = $site['page/3/content'] = $site['page/4/content'] = $page;
+        $asked = new ArrayObject();
+        $f['handler']->useContentTransport(static function (string $url, string $body) use ($site, $asked): array {
+            $d = json_decode($body, true);
+            $say = static fn (array $more): array => ['status' => 200, 'body' => (string) json_encode(['ok' => true] + $more)];
+
+            if ($d['op'] === 'codes') {
+                $asked[] = $url;
+
+                return $say(['codes' => ['gallery']]);
+            }
+
+            [$type, $id, $field] = explode('/', (string) ($d['ref'] ?? 'page/1/content'));
+
+            return isset($d['ref']) ? $say(['item' => ['ref' => $d['ref'], 'type' => $type, 'id' => (int) $id, 'field' => $field, 'title' => "Page $id",
+                'url' => "https://site.example/?p=$id", 'builder' => '', 'value' => $site[$d['ref']]]]) : ['status' => 404, 'body' => '{"ok":false}'];
+        });
+        $ai['answer'] = static function (array $things): string {
+            $out = [];
+
+            foreach ($things as $thing) {
+                $words = str_replace('[Write something about the finish here]', 'Oiled.', $thing['now']);
+                // Pages 2, 3 and 4 come back without their button.
+                $out[$thing['ref']] = in_array($thing['ref'], ['page/2/content', 'page/3/content', 'page/4/content'], true)
+                    ? str_replace('<a href="#">Ask us</a>', '', $words) : str_replace('href="#"', 'href="/contact/"', $words);
+            }
+
+            return (string) json_encode($out);
+        };
+        $plan = $keep($f, $chat, "GROUP: Make the dead buttons work | a\nEACH: Point.\nITEMS: page/1/content, page/2/content\n"
+            . "GROUP: Take the button off | b\nTICKED: no, removes | An old button.\nEACH: Remove it.\nITEMS: page/4/content\n"
+            . "GROUP: State the hours | c\nTICKED: no | Confirm the hours.\nEACH: Write.\nITEMS: page/3/content");
+        $id = ['plan_id' => $plan['id']];
+        $verb($f, 'plan.run', $id);
+        $f['handler']->runPlan($plan['id']);
+        $items = $verb($f, 'plan.show', $id + ['group_id' => $plan['groups'][0]['id']])['group']['items'];
+
+        $h->assertSame('', $items[0]['why'], 'The filler went and the button points at a page.');
+        $h->assertContains('remove or replace a link or button', $items[1]['why']);
+        $h->assertSame('https://site.example/?p=1&wgl_codes=1', $asked[0], 'Asked as a visitor loads the page being changed.');
+
+        $verb($f, 'plan.run', $id + ['groups' => [$plan['groups'][1]['id'], $plan['groups'][2]['id']]]);
+        $f['handler']->runPlan($plan['id']);
+        $item = static fn (int $at): array => $verb($f, 'plan.show', $id + ['group_id' => $plan['groups'][$at]['id']])['group']['items'][0];
+        $h->assertSame(['review', ''], [$item(1)['state'], $item(1)['why']], 'The group that says so took it off.');
+        $h->assertContains('Takes something off: An old button.', $plan['groups'][1]['off']);
+        // Unticked for another reason: that says nothing about taking a button off.
+        $h->assertContains('remove or replace a link or button', $item(2)['why']);
+    });
+
     $h->run('PLAN: PUBLISH ASKS THE WEBSITE ONCE FOR WHAT A DRAFT HOLDS, AND STILL LEAVES ALONE WHAT WAS CHANGED BY HAND', function (Harness $h) use ($setUp, $keep, $refs, $verb): void {
         [$f, $site, , $chat] = $setUp($h, 6);
         $plan = $keep($f, $chat, "GROUP: A | a\nEACH: Write.\nITEMS: " . $refs(1, 6));
@@ -167,6 +225,11 @@ return static function (Harness $h): void {
                 return $say(['sha' => hash('sha256', $d['value'])]);
             }
 
+            // A request it does not know names no page.
+            if (!isset($d['ref'])) {
+                return $say(['error' => 'no such page content'], 404);
+            }
+
             return $say(['item' => $item($d['ref'])]);
         });
         $verb($f, 'plan.publish', $id + ['sure' => true]);
@@ -177,6 +240,32 @@ return static function (Harness $h): void {
         $h->assertSame('Written by hand.', $site['product/2/content']);
         $h->assertSame('<p>Words for Thing 4.</p>', $site['product/4/content']);
         $h->assertSame('<p>Words for Thing 6.</p>', $site['product/6/content']);
+    });
+
+    $h->run('PLAN: A CATEGORY IS RENAMED BY ITS OWN LINE, SAID BY ITS NAME, PUBLISHED, AND UNDONE TO THE LETTER', function (Harness $h) use ($setUp, $keep, $verb): void {
+        [$f, $site, $ai, $chat] = $setUp($h, 1);
+        $site['product_cat/12/name'] = 'Odds & ends';
+        $site['categories'] = [['id' => 12, 'name' => 'Odds & ends']];
+        $ai['answer'] = static fn (array $things): string => (string) json_encode(['product_cat/12/name' => 'Gifts & more']);
+        $plan = $keep($f, $chat, "GROUP: Rename the category | Asked.\nEACH: Call it Gifts & more.\nITEMS: product_cat/12/name, post_tag/3/name, product_cat/12/slug, page/4/name");
+        $h->assertSame(1, $plan['total'], 'Only the name, and only of a category.');
+        $h->assertContains('Odds & ends', $plan['groups'][0]['items'][0]['label']);
+        $h->assertContains('menus too', $plan['groups'][0]['why'], 'The card says where else the name changes.');
+        $id = ['plan_id' => $plan['id']];
+        $verb($f, 'plan.run', $id);
+        $f['handler']->runPlan($plan['id']);
+        $plan = $verb($f, 'plan.show', $id);
+        $h->assertSame(1, $plan['counts']['review'] ?? 0, json_encode($plan));
+        $h->assertContains('category', $plan['groups'][0]['items'][0]['label']);
+        $h->assertSame('Odds & ends', $site['product_cat/12/name'], 'Nothing is live before Publish.');
+
+        $done = $verb($f, 'plan.publish', $id);
+        $h->assertSame(1, count($done['published']), json_encode($done['held']));
+        $h->assertSame('Gifts & more', $site['product_cat/12/name']);
+
+        $back = $verb($f, 'plan.undo', $id);
+        $h->assertSame(1, count($back['undone']), json_encode($back['held']));
+        $h->assertSame('Odds & ends', $site['product_cat/12/name']);
     });
 
     $h->run('PLAN: THE SERVER MAKES THE TICKED GROUPS WITH NO BROWSER; PUBLISH AND UNDO ARE ONE ACT; A HAND EDIT IS LEFT ALONE; COUNTS ARE TRUE', function (Harness $h) use ($setUp, $keep, $refs, $verb): void {
@@ -382,6 +471,11 @@ return static function (Harness $h): void {
         $f['call']('retireReplaced', [$new]);
         $h->assertSame($new, $verb($f, 'plan.show', ['plan_id' => $plan['id']])['groups'][0]['items'][0]['change_id']);
 
+        // A newer version that takes a file away: a person reads that one, and the rest of the plan is not stopped by it.
+        $f['db']->execute("UPDATE change_files SET operation = 'delete' WHERE change_id = ?", [$new]);
+        unlink($f['call']('stageRoot', []) . '/' . $new . '/' . FeatureFixture::CSS);
+        $h->assertContains('Open the draft, read it there', (string) $f['call']('planUnread', [$new]));
+
         $other = (int) $f['client']->call('conversation.create', $f['editor']['auth'] + ['title' => 'theirs'])['id'];
         $theirs = $f['call']('planKeep', [$other, 'x', 'x', PlanReply::parse("GROUP: A | a\nEACH: Write.\nITEMS: product/1/content")]);
         $f['db']->execute("INSERT INTO settings (name, value, updated_at) VALUES ('daily_limit', '1', 0)");
@@ -489,6 +583,22 @@ return static function (Harness $h): void {
         $h->assertSame([1, 2], [count($back['undone']), $back['more']]);
         $rest = $verb($f, 'plan.undo', $id + ['after' => $back['next']]);
         $h->assertSame([2, 0], [count($rest['undone']), $rest['more']], json_encode($rest['held']));
+    });
+
+    $h->run('PLAN: A PRESS SAYS HOW MANY THINGS IT HAS LEFT TO PUBLISH, AND A DRAFT MADE AFTER IT IS NOT ONE OF THEM', function (Harness $h) use ($setUp, $keep, $refs, $verb): void {
+        [$f, , , $chat] = $setUp($h, 40);
+        $plan = $keep($f, $chat, "GROUP: A | a\nEACH: Write.\nITEMS: " . $refs(4, 36));
+        $id = ['plan_id' => $plan['id']];
+        $verb($f, 'plan.run', $id);
+        $f['handler']->runPlan($plan['id']);
+
+        // Three drafts, of 3, 15 and 15. The press was made when only the first two were there.
+        $print = $f['client']->call('plan.show', $f['owner']['auth'] + $id)['print'];
+        unset($print[max(array_keys($print))]);
+        $one = $verb($f, 'plan.publish', $id + ['sure' => true, 'print' => $print, 'most' => 1]);
+        $h->assertSame([15, 30], [$one['left'], $one['plan']['ready']], 'The 15 made since are ready, not left of this press.');
+        $two = $verb($f, 'plan.publish', $id + ['sure' => true, 'print' => $print, 'after' => $one['next']]);
+        $h->assertSame([0, 15], [$two['left'], $two['plan']['ready']]);
     });
 
     $h->run('PLAN: UNDO STOPS THE MAKER, AND A PUBLISH PRESSED BEFORE IT PUTS NOTHING MORE LIVE', function (Harness $h) use ($setUp, $keep, $refs, $verb): void {
@@ -707,6 +817,36 @@ return static function (Harness $h): void {
         $h->assertSame(4, $now['counts']['failed'] ?? 0, json_encode($now));
         $h->assertFalse(in_array('file/wp-config.php', $sent['all'], true), 'Never shown to the AI.');
         $h->assertSame([$css], array_column($f['db']->select('SELECT path FROM change_files WHERE change_id = ?', [$drafts($f)[0]]), 'path'));
+    });
+
+    $h->run('PLAN: A DEAD MENU LINK IN A THEME FILE IS POINTED AT A PAGE OF THE SITE, AND NOWHERE ELSE', function (Harness $h) use ($setUp, $keep, $verb, $drafts): void {
+        [$f, , $ai, $chat] = $setUp($h, 1);
+        $entry = static fn (string $name, string $url): string => "<!-- wp:navigation-link {\"label\":\"<?php echo '$name'; ?>\",\"url\":\"$url\"} /-->";
+        $good = 'wp-content/themes/demo/patterns/footer.php';
+        $bad = 'wp-content/themes/demo/patterns/header.php';
+
+        foreach ([$good, $bad] as $path) {
+            $h->writeFile($f['site'] . '/' . $path, "<?php\n/** A pattern. */\n?>\n" . $entry('Blog', '#') . "\n");
+        }
+
+        $asked = [];
+        $f['handler']->useContentTransport(static function (string $url, string $body) use (&$asked): array {
+            $asked[] = $op = json_decode($body, true)['op'];
+
+            return ['status' => 200, 'body' => (string) json_encode($op === 'things'
+                ? ['ok' => true, 'items' => [], 'pictures' => [], 'next' => 0, 'others' => ['https://site.example/journal/'], 'home' => 'https://site.example/']
+                : ['ok' => true, 'codes' => []])];
+        });
+        $ai['answer'] = static fn (): string => (string) json_encode(["file/$good" => [['"url":"#"', '"url":"/journal/"']], "file/$bad" => [['"url":"#"', '"url":"/gone/"']]]);
+        $plan = $keep($f, $chat, "GROUP: A | a\nEACH: Point.\nITEMS: file/$good, file/$bad");
+        $verb($f, 'plan.run', ['plan_id' => $plan['id']]);
+        $f['handler']->runPlan($plan['id']);
+        $items = $verb($f, 'plan.show', ['plan_id' => $plan['id'], 'group_id' => $plan['groups'][0]['id']])['group']['items'];
+
+        $h->assertSame(['review', 'failed'], array_column($items, 'state'), json_encode($items));
+        $h->assertContains('program code', $items[1]['why']);
+        $h->assertSame([$good], array_column($f['db']->select('SELECT path FROM change_files WHERE change_id = ?', [$drafts($f)[0]]), 'path'));
+        $h->assertFalse(in_array('codes', $asked, true), 'With no bracket in the old words the website is not asked for its shortcodes.');
     });
 
     $h->run('PLAN: A FILE CHANGED BY HAND IS LEFT ALONE AND THE REST OF ITS DRAFT IS PUBLISHED', function (Harness $h) use ($setUp, $keep, $verb, $more, $css, $other): void {
@@ -1076,5 +1216,115 @@ return static function (Harness $h): void {
         $counts = $verb($f, 'plan.show', ['plan_id' => $plan['id']])['counts'];
         $h->assertSame([3, 1, 0], [$ai['turns'], $counts['review'] ?? 0, $counts['failed'] ?? 0], json_encode($counts));
         $h->assertContains('/* more */', $seen[1], 'The second group is shown the words of the draft it stands on.');
+    });
+
+    // A website that takes several writes in one request. $site['how']: 'late' saves after the answer is given up on,
+    // 'dies' saves two and then answers nothing whole, 'old' does not know the request.
+    $loads = static function (array $f, ArrayObject $site, ArrayObject $asked): void {
+        $f['handler']->useContentTransport(static function (string $url, string $body) use ($site, $asked): array {
+            $d = json_decode($body, true);
+            $asked[] = $d['op'];
+            $say = static fn (int $status, array $more = []): array => ['status' => $status, 'body' => (string) json_encode(['ok' => $status === 200] + $more)];
+            $item = static fn (string $ref): array => ['ref' => $ref, 'type' => 'product', 'id' => (int) explode('/', $ref)[1], 'field' => 'content',
+                'title' => 'Thing', 'url' => 'https://site.example/', 'builder' => '', 'value' => $site[$ref]];
+            $write = static function (array $one) use ($site): array {
+                if (hash('sha256', $site[$one['ref']]) !== $one['expect']) {
+                    return [409, ['error' => 'changed']];
+                }
+
+                if (in_array($one['ref'], $site['refuses'] ?? [], true)) {
+                    return [200, ['sha' => hash('sha256', $site[$one['ref']])]];
+                }
+
+                $site[$one['ref']] = $one['value'];
+
+                return [200, ['sha' => hash('sha256', $one['value'])]];
+            };
+
+            if ($d['op'] === 'writes' && ($site['how'] ?? '') !== 'old') {
+                $done = [];
+
+                foreach ($d['writes'] as $place => $one) {
+                    if (($site['how'] ?? '') === 'late' || (($site['how'] ?? '') === 'dies' && $place === 2)) {
+                        return ['status' => 500, 'body' => '<p>There has been a critical error.</p>'];
+                    }
+
+                    [$status, $answer] = $write($one);
+                    $done[] = ['ref' => $one['ref'], 'status' => $status] + $answer;
+
+                    if ($status !== 200 || ($answer['sha'] === $one['expect'] && $one['value'] !== $site[$one['ref']])) {
+                        break;
+                    }
+                }
+
+                return $say(200, ['items' => $done]);
+            }
+
+            if ($d['op'] === 'write') {
+                return $say(...$write($d));
+            }
+
+            if ($d['op'] === 'reads') {
+                return $say(200, ['items' => array_map($item, $d['refs'])]);
+            }
+
+            return isset($d['ref'], $site[$d['ref']]) ? $say(200, ['item' => $item($d['ref'])]) : $say(404, ['error' => 'no such page content']);
+        });
+    };
+    $made = static function (Harness $h, string $how) use ($setUp, $keep, $refs, $verb, $loads): array {
+        [$f, $site, , $chat] = $setUp($h, 8);
+        $plan = $keep($f, $chat, "GROUP: A | a\nEACH: Write.\nITEMS: " . $refs(4, 6));
+        $id = ['plan_id' => $plan['id']];
+        $verb($f, 'plan.run', $id);
+        $f['handler']->runPlan($plan['id']);
+        $site['how'] = $how;
+        $asked = new ArrayObject();
+        $loads($f, $site, $asked);
+        $words = static fn (): array => array_map(static fn (int $n): bool => $site["product/$n/content"] !== '', range(4, 6));
+
+        return [$f, $site, $asked, $id, $words];
+    };
+    $count = static fn (ArrayObject $asked, string $op): int => array_count_values($asked->getArrayCopy())[$op] ?? 0;
+
+    $h->run('PLAN: A DRAFT IS SAVED AND UNDONE IN ONE LOAD OF THE WEBSITE; AN OLDER PLUGIN GETS ONE AT A TIME', function (Harness $h) use ($made, $verb, $count): void {
+        foreach (['' => [1, 0], 'old' => [1, 3]] as $how => [$many, $single]) {
+            [$f, , $asked, $id, $words] = $made($h, $how);
+            $out = $verb($f, 'plan.publish', $id + ['sure' => true]);
+            $h->assertSame([1, array_fill(0, 3, true)], [count($out['published']), $words()], json_encode($out['held']));
+            $h->assertSame([$many, $single], [$count($asked, 'writes'), $count($asked, 'write')], $how);
+            $asked->exchangeArray([]);
+            $out = $verb($f, 'plan.undo', $id);
+            $h->assertSame([1, array_fill(0, 3, false)], [count($out['undone']), $words()], json_encode($out['held']));
+            $h->assertSame([$many, $single], [$count($asked, 'writes'), $count($asked, 'write')], $how);
+        }
+    });
+
+    $h->run('PLAN: ONE THING THE WEBSITE REFUSES IN A LOAD IS LEFT OUT AND THE REST ARE SAVED', function (Harness $h) use ($made, $verb): void {
+        [$f, $site, , $id, $words] = $made($h, '');
+        $site['refuses'] = ['product/5/content'];
+        $out = $verb($f, 'plan.publish', $id + ['sure' => true]);
+        $h->assertSame([1, [true, false, true]], [count($out['published']), $words()], json_encode($out['held']));
+        $h->assertSame([1, 2], [$out['plan']['counts']['failed'] ?? 0, $out['plan']['counts']['live'] ?? 0], json_encode($out['plan']['counts']));
+    });
+
+    $h->run('PLAN: A LOAD THAT ANSWERS LATE OR DIES HALF WAY IS NOT CONFIRMED AND NOTHING IS WRITTEN TWICE', function (Harness $h) use ($made, $verb, $count): void {
+        // Nothing to be seen yet, then two saved: those two are put back, one at a time.
+        foreach (['late' => 0, 'dies' => 2] as $how => $back) {
+            [$f, , $asked, $id, $words] = $made($h, $how);
+            $out = $verb($f, 'plan.publish', $id + ['sure' => true]);
+            $h->assertSame([[], array_fill(0, 3, false)], [$out['published'], $words()], $how . json_encode($out['held']));
+            $h->assertContains('did not confirm', $out['held'][0]['why'], $how);
+            $h->assertSame([1, $back, 1], [$count($asked, 'writes'), $count($asked, 'write'), $count($asked, 'reads') - 1], $how);
+            $h->assertSame(0, $verb($f, 'plan.show', $id)['counts']['live'] ?? 0, $how);
+        }
+    });
+
+    $h->run('PLAN: AN UNDO WHOSE LOAD DIES HALF WAY PUTS BACK WHAT IT TOOK DOWN AND SAYS IT IS NOT CONFIRMED', function (Harness $h) use ($made, $verb): void {
+        [$f, $site, , $id, $words] = $made($h, '');
+        $verb($f, 'plan.publish', $id + ['sure' => true]);
+        $site['how'] = 'dies';
+        $out = $verb($f, 'plan.undo', $id);
+        $h->assertSame([[], array_fill(0, 3, true)], [$out['undone'], $words()], json_encode($out['held']));
+        $h->assertContains('did not confirm', $out['held'][0]['why']);
     });
 };

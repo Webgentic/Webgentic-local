@@ -22,6 +22,7 @@ final class CheckGroups
         'thin_words' => ['Fill out very short words', 'A few words do not answer what a visitor came to ask.', 'Say more, from what the site already says. State no new fact.', 'Fill out the %d that say almost nothing'],
         'no_short_description' => ['Write the missing short descriptions', 'It is the first thing a shopper reads beside the price.', 'One or two sentences from the product\'s own words.', 'Write the %d missing short descriptions'],
         'no_search_description' => ['Write the missing descriptions for search', 'It is what people read on a results page before they choose.', 'One sentence of 120 to 160 characters from the page\'s own words.', 'Write the %d missing search descriptions'],
+        'heavy_picture' => ['Make heavy pictures lighter', 'Every visitor waits for them, longest on a phone.', 'Smaller copies are made by the server. The uploaded file stays.', 'Make %d heavy pictures lighter'],
         'no_alt' => ['Describe the pictures that have no description', 'A screen reader and a search engine learn nothing from them.', 'Say what the picture shows.', 'Describe the %d pictures that have no description'],
         'capitals_title' => ['Write names normally instead of all in capitals', 'Capitals are slower to read.', 'The same name in ordinary capitals.', 'Take %d names out of capitals'],
         'heading_skips' => ['Put headings in order', 'A screen reader uses headings to find its way.', 'Change heading levels only, so that none is skipped. Keep every word.', 'Put the headings in order on %d pages'],
@@ -60,7 +61,6 @@ final class CheckGroups
         foreach (
             [
             'no_picture' => ['Add a picture to %d product(s) that have none', 'each product\'s own screen'],
-            'heavy_picture' => ['Make %d picture(s) smaller: each is over 1.5 MB', 'the media library'],
             ] as $check => [$what, $where]
         ) {
             $n = count($checks[$check]['refs'] ?? []);

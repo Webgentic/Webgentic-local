@@ -184,9 +184,11 @@ trait SeoTools
             if (isset($paths[(string) $row['path']])) {
                 [$kind, $item, $field] = explode('/', (string) $row['ref']) + ['', '', ''];
                 $url = trim((string) $row['url']);
+                [$was, $is] = $this->wordsPair((string) $row['ref'], (string) $row['before_value'], (string) $row['after_value']);
                 $content[] = [
                     'path' => (string) $row['path'], 'page' => $url === '' ? $kind . ' ' . $item : Audit::path($url), 'field' => $field,
-                    'before' => (string) $row['before_value'], 'after' => (string) $row['after_value'],
+                    'before' => $was,
+                    'after' => $is,
                 ];
                 $texts[] = ['path' => (string) $row['path'], 'before' => (string) $row['before_value'], 'after' => (string) $row['after_value']];
             }

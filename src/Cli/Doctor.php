@@ -90,13 +90,22 @@ final class Doctor
                 'Install PHP 8.3 or newer beside it and run the installer again with that one. Your website can stay on its own PHP.'
             );
 
-        foreach (['pdo_sqlite', 'json', 'mbstring'] as $extension) {
+        // Beside each part, the packages that carry it on Debian and on RHEL: they are seldom named after it.
+        $packages = [
+            'pdo_sqlite' => ['sqlite3', 'php-pdo'],
+            'json' => ['common', 'php-common'],
+            'mbstring' => ['mbstring', 'php-mbstring'],
+            'dom' => ['xml', 'php-xml'],
+        ];
+
+        foreach ($packages as $extension => [$debian, $rhel]) {
             $findings[] = extension_loaded($extension)
                 ? self::ok('php.ext.' . $extension, 'Present.')
                 : self::fail(
                     'php.ext.' . $extension,
                     'The ' . $extension . ' extension is missing.',
-                    'Install it: it is in your distribution\'s php package or a php-' . $extension . ' package.'
+                    'Install it. Ubuntu and Debian: apt install php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-' . $debian
+                        . '. AlmaLinux and RHEL: dnf install ' . $rhel . '. Then restart PHP-FPM.'
                 );
         }
 

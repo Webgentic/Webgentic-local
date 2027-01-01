@@ -870,7 +870,7 @@ final class Kernel
         $more = match ($do) {
             'run' => ['groups' => $groups === null ? null : $ids($groups), 'leave_out' => $ids($request->json['leave_out'] ?? [])],
             'stop' => ['group_id' => $group],
-            'publish' => ['group_id' => $group, 'after' => $after, 'sure' => ($request->json['sure'] ?? false) === true, 'print' => is_array($print) ? array_filter($print, 'is_string') : null, 'most' => 3, 'seconds' => 8, 'ip' => $request->ip],
+            'publish' => ['group_id' => $group, 'after' => $after, 'sure' => ($request->json['sure'] ?? false) === true, 'off' => ($request->json['off'] ?? false) === true, 'print' => is_array($print) ? array_filter($print, 'is_string') : null, 'most' => 3, 'seconds' => 8, 'ip' => $request->ip],
             'undo' => ['group_id' => $group, 'after' => $after, 'most' => 3, 'seconds' => 8, 'ip' => $request->ip],
         };
 

@@ -61,12 +61,13 @@ Allow about fifteen minutes, most of it for reading the files it writes for you,
 You need:
 
 - root on the server (the installer creates users and sets file ownership)
-- PHP 8.3 or newer on the command line and in PHP-FPM, with `pdo_sqlite`, `json`, `mbstring`
-  and `posix` (`php -m` lists them). It starts on 8.2 with a warning. Your website may be on
+- PHP 8.3 or newer on the command line and in PHP-FPM, with `pdo_sqlite`, `json`, `mbstring`,
+  `posix` and `dom` (`php -m` lists them; on Ubuntu and Debian `dom` is in the `php8.3-xml` package). It starts on 8.2 with a warning. Your website may be on
   [an older PHP](#your-website-is-on-an-older-php)
 - git, Apache with `mod_proxy_fcgi` (or nginx), and certbot or another way to get a certificate
 - [Claude Code](https://code.claude.com/docs/en/setup) installed on the server for
-  every user, and a Claude subscription or an Anthropic API key to sign it in with. Version 2.1.278 or newer: every
+  every user, [with apt or dnf](https://code.claude.com/docs/en/setup#install-with-linux-package-managers) (its usual
+  installer puts it in one person's folder, where the service cannot use it), and a Claude subscription or an Anthropic API key to sign it in with. Version 2.1.278 or newer: every
   request runs in its `--restricted` mode, and the installer refuses a `claude` without it
 - nothing for the address: Webgentic lives at `/webgentic` on your website. Only if you would
   rather give it an address of its own, for example `agent.example.com`, do you need a DNS name
@@ -89,7 +90,7 @@ PHP 7.4 and Webgentic on 8.3.
 
    ```
    sudo add-apt-repository ppa:ondrej/php
-   sudo apt install php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-mbstring
+   sudo apt install php8.3-cli php8.3-fpm php8.3-sqlite3 php8.3-mbstring php8.3-xml
    ```
 
    Your website keeps its PHP, because its PHP-FPM pool or web server names the version. The `php` command may move to

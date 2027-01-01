@@ -629,7 +629,8 @@
 
         switch (change.status) {
             case 'applied':
-                say('ok', 'Published.', when(change.decided_at) + '.');
+                // Only what Publish did: the owner may have put a draft live by hand since.
+                say('ok', (change.drafts ? change.drafts.head : 'Published') + '.', when(change.decided_at) + '.');
                 var actions = el('div', 'card-actions');
                 actions.appendChild(button('Undo', '', function (event) {
                     var control = event.currentTarget;

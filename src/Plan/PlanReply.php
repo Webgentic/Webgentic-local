@@ -19,7 +19,7 @@ namespace Webgentic\Local\Plan;
 final class PlanReply
 {
     /** How the AI is told to answer, for a turn that may write such a plan. */
-    public const ASK = "A request about many things at once, or one that asks what is wrong or to fix what you can, is answered with one "
+    public const ASK = "A request about many things at once, or one that asks what is wrong, why the site is slow and to put it right, or to fix what you can, is answered with one "
         . "plan in groups, the most important first, and no CHANGES, FILES or STEPS:\n"
         . "TITLE: <at most eight words>\n"
         . "PLAN: <one or two sentences for the owner, and what you found that is in no group>\n"
@@ -28,11 +28,18 @@ final class PlanReply
         . "ALL: <the name of a check: everything it found. One name to a group>\n"
         . "ITEMS: <what you found by reading, as references, comma separated>\n"
         . "TICKED: no | <reason>   (only for a group you do not recommend)\n"
+        . "TICKED: no, removes | <reason>   (only for a group whose whole work is taking a link or button off)\n"
         . "YOU: <what only the owner can do> | <where it is done>\n"
+        . "PLACE: <the names of the town or area the business serves, as the site writes them, comma separated> | <references of the pages and "
+        . "products that sell or offer something there>   (once, only when you write search descriptions and the site serves one area; never for a shop that sends anywhere)\n"
         . "Each group has ALL or ITEMS. The references a plan may name, and no others: page/5/content, page/5/title, page/5/search_title, "
         . "page/5/search_description (and the same for post/, product/, node/, article/), product/5/excerpt, product/5/category, "
-        . "attachment/44/alt, and file/<path from the site root> for a theme file, or for any page of a site that keeps its pages in files. "
+        . "product_cat/3/name (a category of the shop, to rename it), attachment/44/alt, attachment/44/weight (WordPress only: the server itself makes a library picture lighter, with smaller copies; you write no words for it), post/5/status (takes a published post off the site: it is kept as a draft, nothing is deleted and no words "
+        . "are written for it), and file/<path from the site root> for a theme file, or for any page of a site that keeps its pages in files. "
         . "For file/ references EACH says exactly what to put right in which file. A request for one change gets no groups: answer it as usual.\n\n";
+
+    /** How the reason of a group that may take a link or a button off begins, as the owner reads it. */
+    public const REMOVES = 'Takes something off:';
 
     /**
      * @return list<array{name: string, why: string, ticked: bool, off: string, each: string, check: string, refs: list<string>}>
@@ -59,7 +66,13 @@ final class PlanReply
                 // Only a yes ticks: these are the groups that remove things or state facts.
                 $groups[$at]['ticked'] = preg_match('/^yes\b/i', $yes) === 1;
                 $reason = $off !== '' ? $off : (string) preg_replace('/^(yes|no)\b[\s.,:;-]*/i', '', $yes);
-                $groups[$at]['off'] = self::cut($reason, 200);
+                // Only the word on the line says a group takes something off, never its reason.
+                // Until none is left: taking one out can join two halves into another.
+                do {
+                    $reason = str_ireplace(self::REMOVES, '', $reason, $taken);
+                } while ($taken > 0);
+                $removes = preg_match('/^no\b[\s,;:-]*removes\b/i', $yes) === 1;
+                $groups[$at]['off'] = self::cut(($removes ? self::REMOVES . ' ' : '') . $reason, 200);
             } elseif ($key === 'EACH') {
                 $groups[$at]['each'] = self::cut($value, 4000);
             } elseif ($key === 'ALL') {
@@ -70,6 +83,23 @@ final class PlanReply
         }
 
         return array_values(array_filter($groups, static fn (array $g): bool => $g['name'] !== '' && ($g['check'] !== '' || $g['refs'] !== [])));
+    }
+
+    /**
+     * Where the business works and what offers something there: "PLACE: Larkfield | page/2, page/5".
+     *
+     * @return array{words: list<string>, refs: list<string>}
+     */
+    public static function place(string $reply): array
+    {
+        if (preg_match('/^[ \t]*PLACE[ \t]*:([^|\n]*)\|([^\n]*)$/m', $reply, $found) !== 1) {
+            return ['words' => [], 'refs' => []];
+        }
+
+        $words = array_filter(array_map(trim(...), explode(',', $found[1])), static fn (string $w): bool => preg_match('/^[^<>]{3,60}$/Du', $w) === 1);
+        preg_match_all('#\b(?:product|page|post|node|article)/[1-9][0-9]{0,18}#', $found[2], $refs);
+
+        return ['words' => array_slice(array_values($words), 0, 4), 'refs' => array_slice($refs[0], 0, 100)];
     }
 
     /**

@@ -55,7 +55,7 @@ final class Checks
         }
 
         $found['no_picture'] = ['what' => 'a product with no picture', 'refs' => [], 'mine' => false];
-        $found['heavy_picture'] = ['what' => 'a picture over 1.5 MB', 'refs' => [], 'mine' => false];
+        $found['heavy_picture'] = ['what' => 'a picture over 1.5 MB, which the server itself can make lighter', 'refs' => [], 'mine' => true];
 
         $items = array_values(array_filter((array) ($things['items'] ?? []), 'is_array'));
         // With some of the site unlisted, an address that is not here may still be there.
@@ -177,7 +177,7 @@ final class Checks
             }
 
             if ((int) ($picture['bytes'] ?? 0) > self::HEAVY) {
-                $found['heavy_picture']['refs'][] = (string) $picture['ref'];
+                $found['heavy_picture']['refs'][] = (string) $picture['ref'] . '/weight';
             }
         }
 
@@ -186,6 +186,37 @@ final class Checks
         }
 
         return $found;
+    }
+
+    /**
+     * The addresses inside the site that its words and menus link to and that none of its things
+     * has: what is written must not send a reader to them. Empty when the site was not all listed.
+     *
+     * @param array<string, mixed> $things as for run()
+     * @return list<string> paths, each once
+     */
+    public static function missing(array $things): array
+    {
+        if ((int) ($things['more'] ?? 0) > 0 || !is_array($things['others'] ?? null)) {
+            return [];
+        }
+
+        $items = array_values(array_filter((array) ($things['items'] ?? []), 'is_array'));
+        $known = self::addresses([...$items, ...array_map(static fn (mixed $url): array => ['url' => $url], $things['others'])], (array) ($things['pictures'] ?? []));
+        $home = rtrim((string) parse_url((string) ($things['home'] ?? ''), PHP_URL_PATH), '/') . '/';
+        $gone = [];
+
+        foreach ($items as $item) {
+            foreach ((array) ($item['links'] ?? []) as $link) {
+                $link = trim((string) $link);
+
+                if ($link !== '' && self::isGone($link, $known, $home)) {
+                    $gone[(string) parse_url($link, PHP_URL_PATH)] = true;
+                }
+            }
+        }
+
+        return array_map(strval(...), array_keys($gone));
     }
 
     private static function plain(string $words): string

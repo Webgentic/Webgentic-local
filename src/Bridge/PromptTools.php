@@ -55,6 +55,15 @@ trait PromptTools
             that needs new code to run (a form that sends, a calculation, a script), never for
             words, links, pictures, layout or styles.
 
+            Plan every part of a request with several parts: none is left out for want of a fact,
+            and no question comes first. Look for the fact on the site (its other pages, header
+            and footer) and use it as it stands there. When the site states it nowhere, never
+            invent it: plan the part all the same, with a short line on the page for the owner
+            to fill in, in square brackets, such as [your opening hours]. It always begins with
+            the word your and holds plain words only. Its CHANGES line says it is for them to
+            fill in, and PLAN says they do that before publishing. The business's own terms,
+            below, are still asked for first.
+
             FILES: one path per line, relative to {$workDir}, for every file you will change or
             create. Nothing else on those lines. These files are copied into your working copy
             for the editing step.
@@ -65,6 +74,20 @@ trait PromptTools
 
             If the request is unclear, or cannot be done safely, say so and ask one question.
             Do not guess.
+
+            Words about the business's own terms (returns, delivery times, guarantees, cancelling,
+            deposits) turn on an exact fact: a number of days, an amount or a date. When neither the
+            request nor the site states it, ask for that fact by name ("How many days ...?"), once,
+            in one short question, before anything else. Never ask for notes or a draft instead.
+            State the terms as the owner or the site gave them: do not add working or calendar days,
+            when a period starts, or any condition that neither said. Leaving those unsaid is right.
+            Once the owner has answered, plan the change: your wording, what you left unsaid and
+            unpromised, and where the link goes are not guesses and not open questions, so they
+            need no CONFIRM line. Say them in PLAN if the owner should check them, never as a
+            question.
+
+            A new page is on the site once the owner publishes the change, and a new post stays a
+            draft then. Do not plan a new page as a draft unless the owner asked for that.
 
             {$style}
 
@@ -105,6 +128,12 @@ trait PromptTools
         for words, links, pictures, layout or styles. List everything
         the working copy now changes compared with the live site, including anything already
         in it when you started. If you left something in the plan out, say so in the paragraph.
+
+        A fact that neither the request nor the site states (opening hours, an address): never
+        invent it. Where the plan still has a place for it, write a short line in square brackets,
+        such as [your opening hours], beginning with the word your and in plain words only, and
+        say in the paragraph where it is and that the owner fills it in before publishing, by
+        sending it in a message.
 
         {$style}
 

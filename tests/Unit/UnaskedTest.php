@@ -25,6 +25,215 @@ return static function (Harness $h): void {
         }
     };
 
+    $h->run('unasked: filler in brackets may be taken out, and no other bracket', function (Harness $h): void {
+        $no = static fn (string $old, string $new, ?array $codes = ['gallery', 'Contact']): ?string => Unasked::problem('content', $old, $new, ['shop.test'], $codes);
+        $filler = '[Write something about the finish here]';
+
+        foreach (
+            [
+            ["<p>Oak. $filler</p>", '<p>Oak. Finished with oil.</p>'],
+            ["<p>Oak.</p>\n<p>[add answer about insurance here]</p>", "<p>Oak.</p>\n<p>Ask us about our cover.</p>"],
+            ["$filler", 'Made to order.'],
+            ] as $at => [$old, $new]
+        ) {
+            $h->assertSame(null, $no($old, $new), "kept, pair $at");
+            $h->assertContains('program code', (string) $no($old, $new, null), "the site did not say, pair $at");
+            $h->assertContains('program code', (string) $no($new, $old), "never put in, pair $at");
+        }
+
+        $h->assertContains('program code', (string) Unasked::problem('content', "<p>$filler</p>", '<p>Oil.</p>'), 'nothing said');
+        $h->assertContains('program code', (string) $no("<p>$filler</p>", '<p>[Say what the finish is]</p>'), 'another bracket');
+
+        foreach (
+            [
+            '[gallery of our work]', '[Gallery of our work]', '[contact the whole team]', '[a b c=1]', '[[x y z]]', '[/x y z]', '[x y]',
+            '[write about it here 2]', '[write about "it" here]', '[write about it_now here]', '[write about it-now here]',
+            '[write about  it here]', '[write <b>something</b> here]', '[see [write about it] now]',
+            '<a title="[write about it here]">x</a>', '<img src="/a.png" alt="[write about it here]">',
+            '<script>var a = "[write about it here]";</script>', '<style>[write about it here]{}</style>',
+            ] as $at => $old
+        ) {
+            $h->assertContains('program code', (string) $no("<p>Hi</p>$old", '<p>Hi</p>'), "refused, pair $at");
+        }
+
+        $file = static fn (string $old, string $new): ?string => Unasked::fileProblem('a.php', $old, $new, ['shop.test'], []);
+        $h->assertSame(null, $file("<?php \$a = 1; ?>\n<p>$filler</p>", "<?php \$a = 1; ?>\n<p>Oil.</p>"), 'filler on a page with PHP');
+        $h->assertContains('program code', (string) $file("<?php \$a = '$filler'; ?><p>Hi</p>", "<?php \$a = ''; ?><p>Hi</p>"), 'in a PHP string');
+        $h->assertContains('program code', (string) $file('<p>[write about <?= $a ?> here]</p>', '<p>Oil.</p>'), 'split by PHP');
+        $h->assertContains('program code', (string) $no("<p>$filler and [gallery]</p>", "<p>[gallery] $filler</p>" . '[gallery]'), 'a code added');
+        $h->assertContains('program code', (string) $no("<p>[one two three]</p><p>[gallery]</p>", "<p>[gallery]</p><p>[one two three]</p>"), 'moved');
+    });
+
+    $h->run('unasked: a list of shortcodes that cannot be read, or was not given, is unknown, and is asked once for each page', function (Harness $h): void {
+        $asked = new ArrayObject();
+        $bridge = static function (string $said, int $status = 200) use ($asked): \Webgentic\Local\Cms\ContentBridge {
+            $asked->exchangeArray([]);
+
+            return new \Webgentic\Local\Cms\ContentBridge(
+                'https://site.example/wp-admin/admin-post.php?action=wgl_content',
+                str_repeat('k', 64),
+                static function (string $url) use ($asked, $said, $status): array {
+                    $asked[] = $url;
+
+                    return ['status' => $status, 'body' => $said];
+                }
+            );
+        };
+
+        foreach (['[null]', '[""]', '["a",5]', '{"a":"gallery"}', '"gallery"'] as $codes) {
+            $h->assertSame(null, $bridge('{"ok":true,"codes":' . $codes . '}')->shortcodes(), $codes);
+        }
+
+        $old = $bridge('{"ok":false,"error":"unknown"}', 400);
+        $h->assertSame(null, $old->shortcodes());
+        $h->assertSame(null, $old->shortcodes());
+        $h->assertSame(1, count($asked), 'a failed question is remembered');
+
+        $good = $bridge('{"ok":true,"codes":["gallery"]}');
+        $good->shortcodes('https://site.example/a/');
+        $good->shortcodes('https://site.example/a/');
+        $h->assertSame(['gallery'], $good->shortcodes('https://site.example/?p=2'));
+        $h->assertSame(['https://site.example/a/?wgl_codes=1', 'https://site.example/?p=2&wgl_codes=1'], $asked->getArrayCopy());
+        $h->assertSame(null, $good->shortcodes('https://elsewhere.example/a/'), 'another site is not asked');
+        $h->assertSame(2, count($asked));
+    });
+
+    $h->run('unasked: a link or a button taken off the page is seen', function (Harness $h): void {
+        $page = '<p><a href="#">Ask us</a> <button type="button">Go</button></p><a class="wp-block-button__link">Book</a>';
+        $h->assertTrue(!Unasked::takesOff($page, str_replace('href="#"', 'href="/contact/"', $page)), 'pointed at a page');
+        $h->assertTrue(!Unasked::takesOff($page, str_replace('<a class', '<a href="/book/" class', $page)), 'given an address');
+        $h->assertSame(null, Unasked::problem('content', $page, str_replace('href="#"', 'href="/contact/"', $page)), 'and the guard keeps it');
+
+        foreach (['<a href="#">Ask us</a>', '<button type="button">Go</button>', '<a class="wp-block-button__link">Book</a>', ' href="#"'] as $at => $gone) {
+            $h->assertTrue(Unasked::takesOff($page, str_replace($gone, '', $page)), "taken off, pair $at");
+        }
+
+        $h->assertTrue(Unasked::takesOff('<!-- wp:navigation-link {"url":"#"} /--><p>a</p>', '<p>a</p>'), 'a menu entry');
+        $menu = '<!-- wp:navigation-link {"label":"Contact","url":"/contact/"} /-->';
+        foreach (['"url":"#"', '"url":""', '"kind":"x"'] as $to) {
+            $h->assertTrue(Unasked::takesOff($menu, str_replace('"url":"/contact/"', $to, $menu)), "a menu entry given $to");
+        }
+        $h->assertTrue(!Unasked::takesOff($menu, str_replace('/contact/', '/ask/', $menu)), 'a menu entry pointed elsewhere');
+        $book = '<p><a href="/book/">Book a visit</a></p>';
+        $h->assertTrue(Unasked::takesOff($book, '<p><a href="/about/">About us</a></p>'), 'one link for another');
+        $h->assertTrue(Unasked::takesOff('<button>Buy now</button><p>a</p>', '<p>a</p><button>Read more</button>'), 'one button for another');
+        $h->assertTrue(Unasked::takesOff($menu, str_replace(['Contact', '/contact/'], ['Our story', '/story/'], $menu)), 'one menu entry for another');
+        $h->assertTrue(!Unasked::takesOff($book, '<p><a href="/visit/"><strong>Book a</strong> visit</a></p>'), 'the same words, another address');
+        $h->assertTrue(!Unasked::takesOff('<a href="#">Clik here</a>', '<a href="#">Click here</a>'), 'a spelling put right');
+        $h->assertTrue(!Unasked::takesOff($book, '<p><a href="/book/">Come and see us</a></p>'), 'other words, the same address');
+        foreach (['', ' ', '&nbsp;', "\u{200B}", '&shy;', '<!-- Ask us -->', '<span></span>'] as $nothing) {
+            $h->assertTrue(Unasked::takesOff('<p><a href="/contact/">Ask us</a></p>', "<p><a href=\"/contact/\">$nothing</a></p>"), "a link emptied of its words: $nothing");
+        }
+
+        $two = '<a href="/book/">Book</a> <a href="#">Contact</a>';
+        $h->assertTrue(Unasked::takesOff($two, '<a href="#">Book</a> <a href="/contact/">Contact</a>'), 'one link mended, another broken');
+        $h->assertTrue(!Unasked::takesOff('<a href="#">More</a><a href="/a/">More</a>', '<a href="/b/">More</a><a href="#">More</a>'), 'two of one name, one leading before and after');
+        $h->assertTrue(Unasked::takesOff('<input type="submit" value="Send">', ''), 'a send button');
+        $h->assertTrue(Unasked::takesOff('<a href="/contact/">Ask</a>', '<a href="#">Ask</a>'), 'a link that lost its address');
+        $h->assertTrue(Unasked::takesOff('<a href="/contact/">Ask</a>', '<a href=" ">Ask</a>'), 'an empty address');
+        // A page that holds the marker itself is not marked again: nothing of it counts as filler.
+        $odd = "<p>\u{E002}7\u{E002} [Write it all here]</p>";
+        $h->assertTrue(Unasked::problem('content', $odd, "<p>\u{E002}7\u{E002} </p>", [], []) !== null, 'a page with the marker');
+        // What stood on each side of the filler is never joined into a tag.
+        $h->assertTrue(Unasked::problem('content', '<p><[aa bb cc]script>x()</p>', '<p><script>x()</p>', [], []) !== null, 'two halves of a tag');
+        // Inside a template's own code, or a shortcode that holds markup, brackets are not filler.
+        foreach (["<p>{{ '[one two three]' }}</p>", '<p>[gallery a="<b>" c="[one two three]"]</p>'] as $at => $held) {
+            $h->assertTrue(Unasked::problem('content', $held, str_replace('[one two three]', ' ', $held), [], []) !== null, "held in code $at");
+        }
+
+        // A file that is not UTF-8 is counted or given up, never a crash of the whole plan.
+        $h->assertTrue(Unasked::presses("<a href=\"/x/\">caf\xE9</a>")[1] >= 0);
+    });
+
+    $h->run('unasked: a reason that spells the mark for "takes something off" in two halves does not become it', function (Harness $h): void {
+        $mark = \Webgentic\Local\Plan\PlanReply::REMOVES;
+        $groups = \Webgentic\Local\Plan\PlanReply::parse("GROUP: A | b\nTICKED: no | " . substr($mark, 0, 10) . $mark . substr($mark, 10) . " x\nEACH: Write.\nITEMS: page/1/content");
+        $h->assertTrue(!str_contains($groups[0]['off'], $mark), $groups[0]['off']);
+    });
+
+    $h->run('unasked: a named place in a page is no link, and long words are compared in one pass', function (Harness $h): void {
+        $head = '<h2><a name="prices">Our prices</a></h2><p><a id="top"></a>Hi</p>';
+        $h->assertTrue(!Unasked::takesOff($head, str_replace('Our prices', 'What a visit costs', $head)), 'a heading round a named place');
+        $h->assertTrue(Unasked::takesOff($head, str_replace('<a id="top"></a>', '', $head)), 'the place itself taken out is still seen');
+
+        // A tag left open holds the rest of the page as its words.
+        $words = str_repeat('We paint houses and shops in the town. ', 4000);
+
+        foreach (['<a name="top">', '<a href="#">', '<button>'] as $at => $open) {
+            $from = microtime(true);
+            Unasked::takesOff($open . $words, $open . str_replace('the town', 'our town', $words));
+            $h->assertTrue(microtime(true) - $from < 3.0, "a long open tag, pair $at");
+        }
+    });
+
+    $h->run('unasked: a note in brackets with ordinary punctuation is taken out when no shortcode of the site reads it', function (Harness $h): void {
+        $no = static fn (string $old, string $new, array $codes = ['gallery', 'TBC2', 'note:']): ?string => Unasked::problem('content', $old, $new, ['shop.test'], $codes);
+
+        foreach (
+            [
+            '[TBC: pay rate]', '[TBC: rate]', '[To do: add the opening hours.]', '[add your team\'s photo here]', "[add your team\u{2019}s photo here]",
+            '[Insert a short story, then the hours]', '[Which areas do you cover?]', '[Galleries: to follow]',
+            ] as $note
+        ) {
+            $h->assertSame(null, $no("<p>Pay. $note</p>", '<p>Pay. Ask us.</p>'), "replaced: $note");
+            $h->assertSame(null, $no("<p>Pay. $note</p>", '<p>Pay.</p>'), "taken out: $note");
+        }
+
+        // WordPress reads a name on to anything but a letter, a digit, "_" or "-".
+        foreach (
+            [
+            '[gallery: our work]', '[gallery, then more words]', '[Gallery\'s best work]', '[gallery. Then words]', '[note: pay rate]',
+            '[TBC:pay rate]', '[node:title and more]', '[TBC : pay rate]', '[TBC: ]', '[TBC: pay=1]', '[TBC: "pay" rate]', '[TBC: see /pay]',
+            '[TBC:: pay rate]', '[TBC: <b>pay</b> rate]',
+            ] as $code
+        ) {
+            $h->assertContains('program code', (string) $no("<p>Pay.</p><p>$code</p>", '<p>Pay.</p><p></p>'), "refused: $code");
+        }
+    });
+
+    $h->run('unasked: a link that goes nowhere in a theme file may be pointed at a page of this site, and nothing else', function (Harness $h): void {
+        $label = '<?php esc_html_e( \'Blog\', \'t\' ); ?>';
+        $file = "<?php\n/** Title: Footer */\n?>\n<!-- wp:navigation {\"overlayMenu\":\"never\"} -->\n"
+            . "<!-- wp:navigation-link {\"label\":\"$label\",\"url\":\"#\"} /-->\n<!-- /wp:navigation -->\n<p><a href=\"#\">Ask us</a></p>\n";
+        $pages = ['/journal/', '/contact/', '/?page_id=7'];
+        $check = static fn (string $new, ?string $old = null, string $path = 'patterns/footer.php'): ?string => Unasked::fileProblem($path, $old ?? $file, $new, ['shop.test'], [], $pages);
+        $to = static fn (string $address): string => str_replace('"url":"#"', '"url":"' . $address . '"', $file);
+
+        $h->assertSame(null, $check($to('/journal/')), 'a menu entry');
+        $h->assertSame(null, $check($to('/?page_id=7')), 'a page by its number');
+        $h->assertSame(null, $check(str_replace('href="#"', 'href="/contact/"', $to('/journal/'))), 'and a link beside it');
+
+        foreach (['/nowhere/', '//evil.example/', 'https://evil.example/', 'javascript:alert(1)', '/journal/"} /--><?php x(); ?>', ''] as $address) {
+            $h->assertContains('Ask for it alone', (string) $check($to($address)), "not a page of this site: $address");
+        }
+
+        foreach (
+            [
+            'the code' => str_replace("'Blog'", "'News'", $to('/journal/')),
+            'another setting' => str_replace('"never"', '"always"', $to('/journal/')),
+            'a line added' => $to('/journal/') . "<!-- wp:latest-posts /-->\n",
+            ] as $what => $new
+        ) {
+            $h->assertContains('Ask for it alone', (string) $check($new), "$what changed too");
+        }
+
+        $button = '<!-- wp:button --><a class="wp-block-button__link wp-element-button" href="#">Ask</a><!-- /wp:button -->' . "\n" . $file;
+        $h->assertSame(null, $check(str_replace(['href="#">Ask<', '"url":"#"'], ['href="/contact/">Ask<', '"url":"/journal/"'], $button), $button), 'a button of the theme');
+
+        foreach (['<a href="#" onclick="openForm()">', '<a data-toggle="modal" href="#">', '<a href="#" data-target="#x">', '<a href="#" class="<?php echo $c; ?>">'] as $tag) {
+            $hooked = "<p>{$tag}Ask</a></p>\n";
+            $h->assertContains('Ask for it alone', (string) $check(str_replace('href="#"', 'href="/contact/"', $hooked) . '', $hooked), "a link that works by a script: $tag");
+        }
+
+        $h->assertContains('Ask for it alone', (string) $check($to('/journal/'), null, 'assets/footer.js.php'), 'a script');
+        $code = "<?php echo '<!-- wp:navigation-link {\"url\":\"#\"} /-->'; ?>";
+        $h->assertContains('Ask for it alone', (string) $check(str_replace('#', '/journal/', $code), $code), 'inside PHP');
+        $other = "<?php \$a = 1; ?>\n<!-- wp:query {\"url\":\"#\"} /-->\n";
+        $h->assertContains('Ask for it alone', (string) $check(str_replace('#', '/journal/', $other), $other), 'another block');
+        $was = str_replace('"url":"#"', '"url":"/contact/"', $file);
+        $h->assertContains('Ask for it alone', (string) $check($to('/journal/'), $was), 'a link that already led somewhere');
+    });
+
     $h->run('unasked: an outside address is seen however it is disguised', function (Harness $h) use ($refused): void {
         $refused($h, 'new address', array_map(static fn (string $a): array => ['<p>Hi</p>', '<p>Hi</p>' . $a], [
             '<a href=/&#9;/evil.example>x</a>', '<a href=/&#x0a;/evil.example>x</a>', '<a href=/&Tab;/evil.example>x</a>', '<a href=ht&#9;tps://evil.example/>x</a>',

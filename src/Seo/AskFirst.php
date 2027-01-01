@@ -166,7 +166,7 @@ final class AskFirst
             if ($row['field'] === 'content' || $row['field'] === 'excerpt') {
                 self::lines($row['path'], $row['before'], $row['after'], $asks);
                 $facts[$row['path']] = Facts::added(self::text($row['before']), self::text($row['after']));
-            } elseif (!in_array($row['field'], ['title', 'search_title', 'search_description', 'category', 'picture', 'alt'], true)) {
+            } elseif (!in_array($row['field'], ['title', 'search_title', 'search_description', 'category', 'picture', 'alt', 'weight', 'name'], true)) {
                 // A field this was not told about may well be an address.
                 $asks['address'][$row['path']][] = 'Changes "' . $row['field'] . '" of ' . $row['page'] . '.';
             }

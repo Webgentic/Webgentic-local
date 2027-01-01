@@ -54,15 +54,19 @@ final class Unasked
      * Why the new words of a field may not be kept, or null when they may.
      *
      * @param list<string> $ownHosts addresses on these are the site's own, except in a field of plain words
+     * @param list<string>|null $codes the shortcodes the site has registered; null when it did not say
+     * @param list<string> $numbers the site's own telephone numbers, as telephones() gives them
      */
-    public static function problem(string $field, string $old, string $new, array $ownHosts = []): ?string
+    public static function problem(string $field, string $old, string $new, array $ownHosts = [], ?array $codes = null, array $numbers = []): ?string
     {
         try {
+            $old = $field === 'css' || $codes === null ? $old : self::withoutFiller($old, $new, $codes);
+
             if (!self::same(self::code($old, $field === 'css'), self::code($new, $field === 'css')) || self::run($old, $field === 'css') !== self::run($new, $field === 'css')) {
                 return self::ASK . ': it changes program code.';
             }
 
-            $words = in_array($field, ['alt', 'title', 'search_title', 'search_description'], true);
+            $words = in_array($field, ['alt', 'title', 'name', 'search_title', 'search_description'], true);
 
             // An address only spoken of leads nowhere, so a link to it is as new as any.
             if (
@@ -79,7 +83,7 @@ final class Unasked
                 return self::ASK . ': it holds a new amount of money.';
             }
 
-            if (array_diff(self::longNumbers($new, $field === 'css'), self::longNumbers($old, $field === 'css')) !== []) {
+            if (array_diff(self::longNumbers($new, $field === 'css'), self::longNumbers($old, $field === 'css'), $field === 'css' ? [] : $numbers) !== []) {
                 return self::ASK . ': it holds a new long number, such as a phone or account number.';
             }
         } catch (\UnexpectedValueException) {
@@ -93,8 +97,11 @@ final class Unasked
      * The same for a whole file, by its path: script files and the code inside any other file.
      *
      * @param list<string> $ownHosts
+     * @param list<string>|null $codes
+     * @param list<string> $pages the addresses of this site's pages, each a path: see pointed()
+     * @param list<string> $numbers as for problem()
      */
-    public static function fileProblem(string $path, string $old, string $new, array $ownHosts = []): ?string
+    public static function fileProblem(string $path, string $old, string $new, array $ownHosts = [], ?array $codes = null, array $pages = [], array $numbers = []): ?string
     {
         $path = strtolower($path);
         $kinds = explode('.', basename($path));
@@ -110,7 +117,413 @@ final class Unasked
             return self::ASK . ': it changes program code.';
         }
 
-        return self::problem(in_array($kind, ['css', 'scss', 'sass', 'less'], true) ? 'css' : 'file', $old, $new, $ownHosts);
+        if (in_array($kind, ['html', 'php'], true) && self::pointed($old, $new, $pages)) {
+            return null;
+        }
+
+        return self::problem(in_array($kind, ['css', 'scss', 'sass', 'less'], true) ? 'css' : 'file', $old, $new, $ownHosts, $codes, $numbers);
+    }
+
+    /**
+     * The telephone numbers a published page shows, digits only: what a "tel:" link leads to and
+     * says, and a number that a word for telephoning stands just before. Only what a visitor reads
+     * counts, so no PHP, script, style or comment, and no number of an account or an order.
+     *
+     * @param list<string> $links the addresses the page links to
+     * @return list<string>
+     */
+    public static function telephones(string $page, array $links = []): array
+    {
+        $numbers = [];
+        $add = static function (string $number) use (&$numbers): void {
+            $number = (string) preg_replace('/\D+/', '', $number);
+
+            if (strlen($number) >= 6 && strlen($number) <= 15) {
+                $numbers[$number] = $number;
+            }
+        };
+
+        // The subscriber's own number: an extension or a pause after it is not part of it.
+        $dial = static fn (string $href): string => (string) strtok(rawurldecode(substr($href, 4)), ';,?#');
+
+        foreach ($links as $link) {
+            if (stripos($link, 'tel:') === 0) {
+                $add($dial($link));
+            }
+        }
+
+        $html = '';
+
+        foreach (\PhpToken::tokenize($page) as $token) {
+            $html .= $token->is(T_INLINE_HTML) ? $token->text : ($token->is([T_OPEN_TAG, T_OPEN_TAG_WITH_ECHO]) ? ' | ' : '');
+        }
+
+        try {
+            $seen = '';
+            $dialled = null;
+
+            foreach (PreviewGate::tokens($html) as $token) {
+                if ($token['kind'] === 'text') {
+                    if (array_intersect(explode(' ', $token['inside']), ['script', 'style', 'template']) === []) {
+                        $seen .= $token['text'];
+                        $dialled = $dialled === null ? null : $dialled . $token['text'];
+                    }
+                } elseif ($token['kind'] === 'tag') {
+                    [$name, $attributes] = self::tag($token['text']);
+
+                    if ($name === 'a') {
+                        $label = $dialled === null ? '' : trim((string) preg_replace(['/\p{Pd}/u', '/[\s\p{Z}\p{Cf}]+/u'], ['-', ' '], self::read($dialled)));
+
+                        // A label with anything else in it is left to the words round it, below.
+                        if (preg_match('~^\+?[\d ()-]++$~D', $label) === 1) {
+                            $add($label);
+                        }
+
+                        $href = trim($attributes['href'] ?? '');
+                        $dialled = $token['text'][1] !== '/' && stripos($href, 'tel:') === 0 ? '' : null;
+
+                        if ($dialled !== null) {
+                            $add($dial($href));
+                        }
+                    }
+
+                    $seen .= in_array($name, self::INLINE, true) ? '' : ' | ';
+                }
+            }
+
+            $plain = self::sure(preg_replace(['/\p{Pd}/u', '/[\s\p{Z}\p{Cf}]+/u'], ['-', ' '], self::read($seen)));
+            // Only joining words, or "Sam on" and the like, may stand between; and a number that goes on
+            // after a dot, a stroke or a bracket is not cut short.
+            self::sure(preg_match_all('~\b(?:telephone|phone|tel|mobile|call|ring)\b\.?'
+                . '((?:[ :/-]|\b(?:us|me|on|at|now|today|free|number|or|text|and|fax)\b|\bno\b\.?)*+(?:(?:[\p{L}\']++ ){1,3}on[ :]++)?+)'
+                . '(\+?\d(?:[ -]?\d)++)(?![./]\d|\) ?\d)~iu', $plain, $found, PREG_SET_ORDER));
+
+            foreach ($found as [, $between, $number]) {
+                if (preg_match('~acc|sort|code|ref|order|card|invoice|number of|vat|reg|iban|lot|book|quot~i', $between) !== 1) {
+                    $add($number);
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // A page that cannot be read to the end gives no number.
+            return array_map('strval', array_values($numbers));
+        }
+
+        return array_map('strval', array_values($numbers));
+    }
+
+    /**
+     * Is the one difference that links which led nowhere ("#"), in a menu kept as blocks or on an
+     * <a>, now lead to pages of this site? Compared byte for byte: all else is as it was.
+     *
+     * @param list<string> $pages
+     */
+    private static function pointed(string $old, string $new, array $pages): bool
+    {
+        // The addresses links hold, at the odd places, and everything between them.
+        $split = '~(?<="url":"|\shref=")([^"<>\s]*+)(?=")~';
+        $was = preg_split($split, $old, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_OFFSET_CAPTURE);
+        $now = preg_split($split, $new, -1, PREG_SPLIT_DELIM_CAPTURE);
+
+        if ($was === false || $now === false || count($was) !== count($now)) {
+            return false;
+        }
+
+        $changed = false;
+
+        foreach ($was as $at => [$piece, $from]) {
+            if ($now[$at] === $piece) {
+                continue;
+            }
+
+            // A path on this site and nothing a text or a program could read as more than that.
+            if (
+                $at % 2 === 0 || $piece !== '#' || !in_array($now[$at], $pages, true)
+                || preg_match('~^/(?!/)[A-Za-z0-9._%/-]*+(?:\?(?:page_id|p)=[0-9]++)?$~D', $now[$at]) !== 1
+                || !self::linkAt($old, $from)
+            ) {
+                return false;
+            }
+
+            $changed = true;
+        }
+
+        return $changed;
+    }
+
+    /** Is the address that starts at this byte of a file a link of the page, and not a part of its code? */
+    private static function linkAt(string $file, int $from): bool
+    {
+        $before = '';
+
+        foreach (\PhpToken::tokenize($file) as $token) {
+            $page = $token->is(T_INLINE_HTML);
+
+            if ($token->pos + strlen($token->text) > $from) {
+                if (!$page) {
+                    return false;
+                }
+
+                $before .= substr($token->text, 0, $from - $token->pos);
+
+                break;
+            }
+
+            $before .= $page ? $token->text : "\x01";
+        }
+
+        foreach (['script', 'style', 'textarea', 'template'] as $name) {
+            if (substr_count(strtolower($before), '<' . $name) > substr_count(strtolower($before), '</' . $name)) {
+                return false;
+            }
+        }
+
+        $comment = strrpos($before, '<!--');
+        $open = $comment === false ? '' : substr($before, $comment);
+
+        // In a comment only a menu's own entry is a link.
+        if ($open !== '' && !str_contains($open, '-->')) {
+            return preg_match('~^<!--\s+wp:navigation-(?:link|submenu)\s+\{.*"url":"$~sD', $open) === 1;
+        }
+
+        // And on the page only a plain one: a script may hang on an <a> that says more.
+        $end = strpos($file, '>', $from);
+
+        if ($end === false || preg_match('~<a\s(?:[^<>]*\s)?href="$~iD', $before, $start) !== 1) {
+            return false;
+        }
+
+        $tag = $start[0] . substr($file, $from, $end - $from + 1);
+
+        return !str_contains($tag, "\x01") && strpos($tag, '<', 1) === false && self::isPlain('a', self::tag($tag)[1], true);
+    }
+
+    /**
+     * Does the new text hold fewer links or buttons than the old, or has one gone for another?
+     * One that lost the address it led to counts as a link gone.
+     */
+    public static function takesOff(string $old, string $new): bool
+    {
+        try {
+            [$links, $presses, $leading] = self::presses($old);
+            [$linksLeft, $pressesLeft, $leadingLeft] = self::presses($new);
+        } catch (\UnexpectedValueException) {
+            return true;
+        }
+
+        return $linksLeft < $links || $pressesLeft < $presses || $leadingLeft < $leading || self::oneGone($old, $new);
+    }
+
+    /**
+     * Is there a link or button whose words no other holds now? It is still there when one has its
+     * words (pointed elsewhere), leads where it led (worded anew, but not emptied) or differs by a letter or two
+     * (spelling). Each one in the new text answers for one in the old.
+     */
+    private static function oneGone(string $old, string $new): bool
+    {
+        try {
+            $gone = array_filter(self::named($old), static fn (array $one): bool => $one[0] !== '');
+            $left = self::named($new);
+        } catch (\UnexpectedValueException) {
+            return true;
+        }
+
+        $leads = static fn (array $one): bool => !in_array($one[1], ['', '#'], true);
+        // Those that led somewhere first: each takes one that still does, never a dead one.
+        uasort($gone, static fn (array $a, array $b): int => $leads($b) <=> $leads($a));
+        $same = [
+            static fn (array $a, array $b): bool => $a[0] === $b[0],
+            static fn (array $a, array $b): bool => $b[0] !== '' && !in_array($a[1], ['', '#'], true) && $a[1] === $b[1],
+            // Only short words: the time this takes grows with one length times the other.
+            static fn (array $a, array $b): bool => max(strlen($a[0]), strlen($b[0])) <= 500 && levenshtein($a[0], $b[0]) <= min(2, intdiv(strlen($a[0]), 4)),
+        ];
+
+        foreach ($same as $is) {
+            foreach ($gone as $at => $one) {
+                foreach ($left as $key => $other) {
+                    if ((!$leads($one) || $leads($other)) && $is($one, $other)) {
+                        unset($gone[$at], $left[$key]);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $gone !== [];
+    }
+
+    /** @return list<array{0: string, 1: string}> each link and button: its words, in small letters, and its address */
+    private static function named(string $text): array
+    {
+        $all = [];
+        $open = null;
+        $one = static fn (string $words, string $address): array => [
+            // What is not seen is not a word.
+            mb_strtolower(trim((string) self::sure(preg_replace(['~\p{Cf}+~u', '~[\s\p{Z}]+~u'], ['', ' '], self::read($words))))), trim($address),
+        ];
+
+        foreach (PreviewGate::tokens(self::parts($text)[2]) as $token) {
+            if ($token['kind'] === 'comment' && self::sure(preg_match('~^<!--\s*wp:(?:navigation-link|social-link|navigation-submenu)\s~', $token['text'])) === 1) {
+                $all[] = $one(self::setting($token['text'], 'label') ?: self::setting($token['text'], 'service'), self::setting($token['text'], 'url'));
+            } elseif ($token['kind'] === 'text' && $open !== null) {
+                $open[0] .= $token['text'];
+            } elseif ($token['kind'] === 'tag') {
+                [$name, $attributes] = self::tag($token['text']);
+                $closes = $token['text'][1] === '/';
+
+                if ($open !== null && $name === 'img') {
+                    $open[0] .= ' ' . ($attributes['alt'] ?? '');
+                } elseif (!$closes && $name === 'a' && $attributes !== [] && array_diff(array_keys($attributes), ['name', 'id']) === []) {
+                    // A named place in the page, not a link: its words are the page's own.
+                    continue;
+                } elseif (in_array($name, ['a', 'button'], true)) {
+                    if ($open !== null) {
+                        $all[] = $one(...$open);
+                    }
+
+                    $open = $closes ? null : ['', (string) ($attributes['href'] ?? '')];
+                } elseif (!$closes && ($name === 'area' || ($name === 'input' && in_array(strtolower($attributes['type'] ?? ''), ['submit', 'button', 'image'], true)))) {
+                    $all[] = $one((string) ($attributes['value'] ?? $attributes['alt'] ?? ''), (string) ($attributes['href'] ?? ''));
+                }
+            }
+        }
+
+        if ($open !== null) {
+            $all[] = $one(...$open);
+        }
+
+        return $all;
+    }
+
+    /** One setting of a block, from its comment; '' when it has none. */
+    private static function setting(string $comment, string $name): string
+    {
+        if (self::sure(preg_match('~"' . $name . '":("(?:[^"\\\\]++|\\\\.)*+")~', $comment, $found)) !== 1) {
+            return '';
+        }
+
+        return (string) json_decode($found[1]);
+    }
+
+    /** @return array{0: int, 1: int, 2: int} the links with an address, all links and buttons, the links that lead somewhere */
+    public static function presses(string $text): array
+    {
+        $links = $presses = $leading = 0;
+
+        foreach (PreviewGate::tokens(self::parts($text)[2]) as $token) {
+            // A menu kept as blocks has its links in comments.
+            if ($token['kind'] === 'comment' && self::sure(preg_match('~^<!--\s*wp:(?:navigation-link|social-link|navigation-submenu)\s~', $token['text'])) === 1) {
+                $links++;
+                $presses++;
+                $leading += in_array(trim(self::setting($token['text'], 'url')), ['', '#'], true) ? 0 : 1;
+            }
+
+            if ($token['kind'] !== 'tag' || $token['text'][1] === '/') {
+                continue;
+            }
+
+            [$name, $attributes] = self::tag($token['text']);
+
+            if (
+                in_array($name, ['a', 'area', 'button'], true)
+                || ($name === 'input' && in_array(strtolower($attributes['type'] ?? ''), ['submit', 'button', 'image'], true))
+            ) {
+                $presses++;
+                $links += isset($attributes['href']) ? 1 : 0;
+                // "#" and nothing lead nowhere: a link given one of them has lost its address.
+                $leading += in_array(trim($attributes['href'] ?? ''), ['', '#'], true) ? 0 : 1;
+            }
+        }
+
+        return [$links, $presses, $leading];
+    }
+
+    /**
+     * The old text without the filler that the new one takes out: "[Write something about it
+     * here]" or "[TBC: pay rate]". That is words of plain letters in brackets, on the page as
+     * words, that no shortcode of the site reads: three or more, or two with a colon. A mark
+     * between words has a space after it. Anything else in brackets stays code.
+     *
+     * @param list<string> $codes
+     */
+    private static function withoutFiller(string $old, string $new, array $codes): string
+    {
+        // Bytes, not characters: a page that is not UTF-8 is read as before.
+        $word = '[A-Za-z]++(?:(?:\'|\xE2\x80\x99)[A-Za-z]++)*+';
+        self::sure(preg_match_all('~(?<!\[)\[' . $word . '(?:[,:;.?!]?+ ' . $word . ')++[.?!]?+\](?!\])~', $old, $found, PREG_OFFSET_CAPTURE));
+        $codes = array_map(strtolower(...), $codes);
+        $gone = [];
+
+        foreach ($found[0] as $at => [$filler, $from]) {
+            $ahead = '.' . substr($old, 0, $from);
+
+            // Not after a bracket still open: that may be a shortcode's, with markup between.
+            if (
+                (substr_count($filler, ' ') > 1 || str_contains($filler, ':'))
+                && !str_contains($new, $filler) && !self::reads($codes, substr($filler, 1, -1))
+                && (int) strrpos($ahead, '[') <= (int) strrpos($ahead, ']')
+            ) {
+                $gone[] = [$from, strlen($filler)];
+            }
+        }
+
+        // A page that holds the marker itself cannot be marked: nothing on it counts as filler.
+        if ($gone === [] || str_contains($old, "\u{E002}") || self::sure(preg_match('~\{\{|\{%|<%|\{!!~', $old)) === 1) {
+            return $old;
+        }
+
+        // Each is marked and the page read: only one that stands as words may go.
+        $marked = $old;
+
+        foreach (array_reverse($gone, true) as $key => [$from, $size]) {
+            $marked = substr_replace($marked, "\u{E002}" . $key . "\u{E002}", $from, $size);
+        }
+
+        $plain = [];
+
+        foreach (PreviewGate::tokens(self::parts($marked)[1]) as $token) {
+            if ($token['kind'] !== 'text' || array_diff(explode(' ', $token['inside']), ['']) !== []) {
+                continue;
+            }
+
+            self::sure(preg_match_all('~\x{E002}(\d+)\x{E002}~u', $token['text'], $marks, PREG_OFFSET_CAPTURE));
+
+            foreach ($marks[1] as $n => [$key]) {
+                // Inside another bracket it is a part of that one.
+                $before = substr($token['text'], 0, $marks[0][$n][1]);
+
+                if ((int) strrpos('.' . $before, '[') <= (int) strrpos('.' . $before, ']')) {
+                    $plain[] = (int) $key;
+                }
+            }
+        }
+
+        rsort($plain);
+
+        foreach ($plain as $key) {
+            // A space, not nothing: what stood on each side must not join into a tag.
+            $old = substr_replace($old, ' ', ...$gone[$key]);
+        }
+
+        return $old;
+    }
+
+    /**
+     * Would WordPress read these words in brackets as one of its shortcodes? It takes a name at
+     * the start with anything after it but a letter, a digit, "_" or "-": "[gallery: x]" is one.
+     *
+     * @param list<string> $codes in small letters
+     */
+    private static function reads(array $codes, string $inside): bool
+    {
+        $inside = strtolower($inside);
+
+        foreach ($codes as $code) {
+            if (str_starts_with($inside, $code) && self::sure(preg_match('/^[a-z0-9_-]/', substr($inside, strlen($code)))) !== 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

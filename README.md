@@ -39,7 +39,7 @@ You look at it on your real page, then press Publish. If you change your mind, p
 
 ## 🚀 Try it on your computer
 
-You need git and PHP 8.3 or newer, with `pdo_sqlite` and `mbstring`. No Claude account is needed for this:
+You need git and PHP 8.3 or newer, with `pdo_sqlite` and `mbstring` (on Ubuntu 24.04 or newer: `sudo apt install git php-cli php-sqlite3 php-mbstring`). No Claude account is needed for this:
 
 ```bash
 git clone https://github.com/webgentic/webgentic-local.git
@@ -84,8 +84,8 @@ that would change them, and stopped at Publish when some is found.
 
 - **Preview.** Words and styles show on your page before you publish. A change to how a template works shows only after
   Publish, and the draft says so. WordPress shows the most; Drupal and Magento show words and stylesheets.
-- **Undo.** It puts back what a change edited. A page or post that a change created stays behind as a draft, and an
-  uploaded picture stays too.
+- **Undo.** It puts back what a change edited. A page or post that a change created goes to WordPress's bin, unless
+  somebody has saved it since. An uploaded picture stays.
 
 ## 📦 Install it
 
@@ -94,8 +94,8 @@ that would change them, and stopped at Publish when some is found.
 | | |
 |---|---|
 | **Server** | Root on Ubuntu or Debian, git, Apache or nginx with PHP-FPM, and a site on https. Shared hosting won't do |
-| **PHP** | 8.3 or newer, with `pdo_sqlite`, `mbstring` and `posix`. **Your website can stay on an older PHP**: [Webgentic runs beside it](INSTALL.md#your-website-is-on-an-older-php) |
-| **Claude Code** | On the server, with a Claude subscription for your own use, or an Anthropic API key for a team or a client's website |
+| **PHP** | 8.3 or newer, with `pdo_sqlite`, `mbstring`, `posix` and `dom` (on Ubuntu and Debian the installer adds what is missing). **Your website can stay on an older PHP**: [Webgentic runs beside it](INSTALL.md#your-website-is-on-an-older-php) |
+| **Claude Code** | On the server, for every user: [install it with apt or dnf](https://code.claude.com/docs/en/setup#install-with-linux-package-managers). With a Claude subscription for your own use, or an Anthropic API key for a team or a client's website |
 | **Composer packages** | None. No `composer install` and no `vendor` folder |
 | **Optional browser** | For before and after pictures and some checks: Node.js 20 or newer, one npm package (`playwright-core`) and Chromium. The installer offers it |
 | **Optional images** | Your own OpenAI or Google API key |
@@ -114,7 +114,11 @@ sudo php /opt/webgentic-local/bin/wgl claude:login
   <a href="docs/media/install.mp4"><b>▶ Watch the installation</b></a> (1 minute, with sound)
 </p>
 
-The installer asks before it changes anything, and takes its changes out again if a step fails. After that:
+The installer asks before it changes anything, and takes its changes out again if a step fails.
+
+When it finishes it prints a link: open it to make your own account. Webgentic is then at
+`https://www.example.com/webgentic`, and on your website as the **Edit with AI** button (on WordPress for
+administrators; [other sites need one line](INSTALL.md#4-the-window-on-your-website)). After that:
 
 ```bash
 sudo php /opt/webgentic-local/bin/wgl doctor                       # check the server

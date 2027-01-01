@@ -129,6 +129,15 @@
             + (pages ? (pages === 1 ? 'the page content' : pages + ' pieces of page content') : '') + ' changed';
     }
 
+    // What a Publish did: new pages and posts are named as that, the rest as what changed.
+    function publishedWords(result) {
+        var made = result.made_paths || [];
+        var rest = (result.files || []).filter(function (path) { return made.indexOf(path) < 0; });
+        var changed = changedWords(rest).replace(/^t/, 'T');
+
+        return result.made_said ? result.made_said.replace(/\.$/, '') + (rest.length ? '. ' + changed : '') : changed;
+    }
+
     // What Undo would do to each file, in words, before anyone presses it.
     var UNDO_WORDS = {
         ready: 'can be put back',

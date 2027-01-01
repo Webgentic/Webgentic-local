@@ -290,7 +290,7 @@ try {
         // database, by the names the daemon gave them (Bridge\PageTools): never sent to the CMS
         // before they are checked and approved.
         if ($relative === '.wgl/deletions' || $relative === '.wgl/attachments'
-            || preg_match('#^\.wgl/pages/(?:(?:new-)?(?:page|post)-[a-z0-9-]{1,80}\.(?:html|txt)|product-[1-9][0-9]{0,18}(?:\.html|-title\.txt))$#D', $relative) === 1) {
+            || preg_match('#^\.wgl/pages/(?:(?:new-)?(?:page|post)-[a-z0-9-]{1,80}\.(?:html|txt)|product-[1-9][0-9]{0,18}(?:\.html|-title\.txt)|wp_navigation-[1-9][0-9]{0,18}\.html|(?:product_cat|category)-[1-9][0-9]{0,18}-name\.txt)$#D', $relative) === 1) {
             continue;
         }
 

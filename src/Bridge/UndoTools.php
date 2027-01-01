@@ -117,7 +117,8 @@ trait UndoTools
         // however often the change is undone and published again.
         $undoContext = $this->changeContext($change);
 
-        $this->db->transaction(function () use ($changeId, $change, $result, $payload, $actor, $undoTitle, $undoContext, $words): void {
+        $undoId = 0;
+        $this->db->transaction(function () use ($changeId, $change, $result, $payload, $actor, $undoTitle, $undoContext, $words, &$undoId): void {
             $this->db->execute(
                 'INSERT INTO changes
                     (conversation_id, summary, plan, title, status, commit_hash, parent_commit, created_at,
@@ -143,7 +144,7 @@ trait UndoTools
             foreach ($this->contentRowsOf($changeId) as $row) {
                 $this->insertContent($undoId, (string) $row['ref'], [
                     'value' => $row['after_value'], 'now' => $row['before_value'], 'label' => $row['label'], 'url' => $row['url'],
-                    'made' => ['publish' => 'draft', 'draft' => 'publish'][(string) $row['made']] ?? '', 'hold' => $row['hold'],
+                    'made' => ['publish' => 'draft', 'draft' => 'publish', 'keep' => 'unkeep', 'unkeep' => 'keep'][(string) $row['made']] ?? '', 'hold' => $row['hold'],
                 ]);
             }
 
@@ -178,7 +179,9 @@ trait UndoTools
             );
         });
 
-        $pictures = $this->takeBackPictures($changeId);
+        $binned = '';
+        $keptNew = $this->removeMade($changeId, $undoId, $binned);
+        $pictures = $this->takeBackPictures($changeId, $binned);
         $this->putSetting('site_map_cache', '');
         $this->notify(
             'change.undone',
@@ -194,9 +197,13 @@ trait UndoTools
             'restored' => $result['restored'],
             'deleted' => $result['deleted'],
             'beside' => count($result['beside']),
+            'kept' => $keptNew,
             'pictures' => $pictures,
             'platform_commands' => $this->runSiteCommands($result['after'] ?? []),
-        ];
+        ] + ($this->isUndoRow($changeId) ? $this->madeSaid($changeId, false) : [
+            'made_said' => $this->madeSaid($undoId, true)['made_said'],
+            'made_paths' => $this->madeSaid($changeId, true)['made_paths'],
+        ]);
     }
 
     /**

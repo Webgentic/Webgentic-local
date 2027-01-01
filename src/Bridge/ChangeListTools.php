@@ -69,6 +69,12 @@ trait ChangeListTools
             $waiting[(int) $row['conversation_id']] = (int) $row['n'];
         }
 
+        $kept = array_flip(array_column($this->db->select("SELECT DISTINCT change_id FROM change_content WHERE made = 'keep'"), 'change_id'));
+
+        foreach ($rows as $i => $row) {
+            $rows[$i]['drafts'] = $row['status'] === 'applied' && isset($kept[(int) $row['id']]) ? $this->draftsSaid((int) $row['id']) : null;
+        }
+
         return ['changes' => $this->withFiles($rows), 'waiting' => (object) $waiting];
     }
 
