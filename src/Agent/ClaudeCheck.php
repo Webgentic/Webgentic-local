@@ -150,12 +150,16 @@ final class ClaudeCheck
         stream_set_blocking($pipes[2], false);
         $out = '';
         $deadline = time() + $timeoutSeconds;
+        $ended = null;
 
         while (time() <= $deadline) {
             $out .= (string) stream_get_contents($pipes[1]);
             $status = proc_get_status($process);
 
             if (!is_array($status) || !$status['running']) {
+                // Before PHP 8.3, Linux gives the exit code once only, to whoever asks first: keep it now.
+                $ended = is_array($status) ? (int) $status['exitcode'] : null;
+
                 break;
             }
 
@@ -177,7 +181,9 @@ final class ClaudeCheck
 
         $code = proc_close($process);
 
-        if (is_array($status) && $status['exitcode'] >= 0) {
+        if ($ended !== null && $ended >= 0) {
+            $code = $ended;
+        } elseif (is_array($status) && $status['exitcode'] >= 0) {
             $code = $status['exitcode'];
         }
 

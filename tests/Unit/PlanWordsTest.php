@@ -10,6 +10,10 @@ return static function (Harness $h): void {
     $ask = static function (string $call): mixed {
         $code = "var window = {};\n" . file_get_contents(__DIR__ . '/../../public/assets/plan.js')
             . "\nprocess.stdout.write(JSON.stringify(window.WebgenticPlan." . $call . '));';
+        if (!Harness::hasNode()) {
+            return null;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

@@ -25,6 +25,10 @@ return static function (Harness $h): void {
         $code .= "\nvar reply = " . json_encode($reply) . ';'
             . 'var parsed = parsePlan(reply);'
             . 'process.stdout.write(JSON.stringify({ clear: clearPlan(parsed), groups: isServerPlan(reply), plan: parsed.plan, files: parsed.files, shown: readable(reply), lines: answerLines(reply) }));';
+        if (!Harness::hasNode()) {
+            return null;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

@@ -150,7 +150,9 @@ final class SyntaxCheck
             '-l', $absolute,
         ]);
 
-        if ($run === null) {
+        // 126 and 127 are not answers of PHP: the program named was not there, or may not be run. Some systems
+        // say so only like this, after the start itself has seemed to work.
+        if ($run === null || in_array($run['exit'], [126, 127], true)) {
             return self::result($relative, 'php', self::SKIPPED, null, 'PHP could not be started, so this file was not checked.');
         }
 

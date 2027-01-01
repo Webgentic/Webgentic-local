@@ -16,6 +16,10 @@ return static function (Harness $h): void {
 
         $groups = [['id' => 1, 'state' => 'done', 'off' => ''], ['id' => 2, 'state' => 'out', 'off' => 'States facts.'], ['id' => 3, 'state' => 'out', 'off' => ''],
             ['id' => 4, 'state' => 'out', 'off' => ''], ['id' => 5, 'state' => 'out', 'off' => ''], ['id' => 6, 'state' => 'out', 'off' => '']];
+        if (!Harness::hasNode()) {
+            return;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

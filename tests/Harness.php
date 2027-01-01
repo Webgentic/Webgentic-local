@@ -245,6 +245,17 @@ final class Harness
     }
 
     /**
+     * Whether Node.js is on this computer. A test that runs the browser's own code is skipped without it.
+     * Asked before the start, because a program that is not there starts and then ends with 127 on some systems.
+     */
+    public static function hasNode(): bool
+    {
+        static $has = null;
+
+        return $has ??= \Webgentic\Local\Agent\ClaudeCheck::resolve('node', (string) getenv('PATH')) !== null;
+    }
+
+    /**
      * A stand-in for `claude`: answers --help and --version, otherwise sleeps $seconds and
      * prints a plan. It is a wrapper script around the PHP fixture because agent.claude_binary
      * names one executable, and the CLI flags must reach the fixture, not php.

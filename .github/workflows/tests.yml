@@ -26,7 +26,16 @@ jobs:
           tools: composer:v2
           coverage: none
       # The suite runs before anything is installed, as it does on a fresh clone.
-      - run: php tests/run.php
+      - name: php tests/run.php
+        # About seven minutes. A test that left a program behind would hold the log open for hours.
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          php tests/run.php 2>&1 | tee "$RUNNER_TEMP/tests.log"
+      # Which tests failed, on the page of the run itself, so nobody has to open the log to know.
+      - name: The tests that failed
+        if: failure()
+        run: bash .github/failed-tests.sh "$RUNNER_TEMP/tests.log"
       - run: php resources/join.php --check
       # Only the linter and the analyser need Composer.
       - run: composer install --no-interaction --no-progress ${{ matrix.php == '8.2' && '--ignore-platform-req=php' || '' }}

@@ -31,7 +31,7 @@ return static function (Harness $h): void {
         file_put_contents($file, $script);
 
         // No Node.js on this computer: the browser's own code cannot be run here. With Node.js, it must start.
-        if (\Webgentic\Local\Agent\ClaudeCheck::resolve('node', (string) getenv('PATH')) === null) {
+        if (!Harness::hasNode()) {
             return;
         }
 

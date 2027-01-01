@@ -18,6 +18,10 @@ return static function (Harness $h): void {
         }
 
         $code = $found[0] . "\nprocess.stdout.write(JSON.stringify(sizeOnly(" . json_encode($checks) . ', ' . $files . ')));';
+        if (!Harness::hasNode()) {
+            return null;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

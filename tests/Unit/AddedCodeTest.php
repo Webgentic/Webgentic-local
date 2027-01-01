@@ -35,6 +35,10 @@ return static function (Harness $h): void {
             . "\n" . $found[0]
             . "\nfunction read(n, out) { if (n.words) { out.push(n.words); } n.kids.forEach(function (k) { read(k, out); }); return out; }"
             . 'process.stdout.write(JSON.stringify(' . json_encode($cases) . '.map(function (c) { var box = addedCode(c[0], c[1]); return box ? read(box, []) : null; })));';
+        if (!Harness::hasNode()) {
+            return;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

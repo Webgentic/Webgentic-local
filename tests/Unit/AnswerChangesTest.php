@@ -29,6 +29,10 @@ return static function (Harness $h): void {
         $code .= "\nvar node = el('div'); answerExtras(node, " . json_encode("CHANGE: 1 | one\nCHANGE: 2 | two\nCHANGE: 3 | three") . ');'
             . 'function read(n, out) { if (n.words) { out.push((n.button ? "[" + n.words + "]" : n.words)); } n.kids.forEach(function (k) { read(k, out); }); return out; }'
             . 'setTimeout(function () { process.stdout.write(JSON.stringify(node.kids[0].kids.map(function (row) { return read(row, []).join(" "); }))); }, 0);';
+        if (!Harness::hasNode()) {
+            return;
+        }
+
         $process = @proc_open(['node', '-'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 
         if (!is_resource($process)) {

@@ -8,9 +8,16 @@ A release that fixes a security problem has `[SECURITY]` on its heading line.
 
 ## [Unreleased]
 
+### Fixed
+
+- On PHP 8.2 on Linux, Claude Code was reported as broken ("exited with code -1"), so no request could start.
+- A PHP that is not there is reported as "not checked", never as a file that does not parse.
+- When the same words are in several places, the places are listed in the order of their names on every server.
+
 ### For developers
 
 - The tests pass on a computer that has no Claude Code and no Node.js, and for a person whose umask is 002.
+- A failed run of the tests on GitHub lists the tests that failed on the page of the run.
 
 ## [0.4.0] - 2026-12-31
 

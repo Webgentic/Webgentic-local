@@ -536,6 +536,10 @@ trait PageEditTools
             $sources[$relative] = $bytes;
         }
 
+        // A disk hands its files over in an order of its own, which differs from one server to the next. Places
+        // are found, counted and asked about in the order of their names.
+        ksort($sources, SORT_STRING);
+
         return $sources;
     }
 
